@@ -1,13 +1,75 @@
 // Bluetooth: FTMS treadmill (Wahoo KICKR RUN) and a standard heart rate strap.
 // Also a simulator so the app can be tried without hardware (Settings > Simulator, or ?sim in the URL).
 
-const FTMS = 0x1826;
-const TREADMILL_DATA = 0x2acd;
-const CONTROL_POINT = 0x2ad9;
-const INCLINE_RANGE = 0x2ad5;
-const MACHINE_STATUS = 0x2ada;
-const HR_SERVICE = 0x180d;
-const HR_MEASUREMENT = 0x2a37;
+// Full 128-bit UUID strings: some iOS Web Bluetooth browsers handle these more reliably than 16-bit numbers.
+const uuid16 = (n) => `0000${n.toString(16).padStart(4, '0')}-0000-1000-8000-00805f9b34fb`;
+const FTMS = uuid16(0x1826);
+const TREADMILL_DATA = uuid16(0x2acd);
+const CONTROL_POINT = uuid16(0x2ad9);
+const INCLINE_RANGE = uuid16(0x2ad5);
+const MACHINE_STATUS = uuid16(0x2ada);
+const HR_SERVICE = uuid16(0x180d);
+const HR_MEASUREMENT = uuid16(0x2a37);
+
+// ---------- Diagnostics log (shown in Settings > Bluetooth log) ----------
+export const bleLog = [];
+export function log(msg) {
+  const line = `${new Date().toLocaleTimeString()}  ${msg}`;
+  bleLog.push(line);
+  if (bleLog.length > 200) bleLog.shift();
+  console.log('[ble]', msg);
+}
+
+// Some browsers (Bluefy) reject with values that aren't Error objects. Make anything readable.
+export function errText(e) {
+  if (e == null) return 'unknown error (nothing was reported)';
+  if (typeof e === 'string') return e;
+  const parts = [e.name, e.message, e.code != null ? `code ${e.code}` : ''].filter(Boolean);
+  if (parts.length) return parts.join(': ');
+  try { const j = JSON.stringify(e); if (j && j !== '{}') return j; } catch { /* */ }
+  return String(e);
+}
+export const isCancel = (e) => e?.name === 'NotFoundError' && /cancel/i.test(e?.message || '') || e?.name === 'AbortError';
+
+// Run one connection step, labelling any failure with the step's name.
+async function step(name, fn) {
+  log(name + '…');
+  try {
+    const r = await fn();
+    log(name + ': ok');
+    return r;
+  } catch (e) {
+    log(`${name}: FAILED (${errText(e)})`);
+    const err = new Error(`${name} failed: ${errText(e)}`);
+    err.name = e?.name || 'Error';
+    err.original = e;
+    throw err;
+  }
+}
+
+async function gattConnect(device) {
+  let last;
+  for (let i = 1; i <= 3; i++) {
+    try { return await device.gatt.connect(); } catch (e) {
+      last = e;
+      log(`GATT connect attempt ${i} failed: ${errText(e)}`);
+      await new Promise((r) => setTimeout(r, 600 * i));
+    }
+  }
+  throw last;
+}
+
+async function chooseDevice(filtered, optionalServices, label) {
+  if (!navigator.bluetooth) throw new Error('This browser has no Web Bluetooth. Use Bluefy on iPad.');
+  try {
+    return await step(`Choose ${label}`, () => navigator.bluetooth.requestDevice({ filters: filtered, optionalServices }));
+  } catch (e) {
+    if (isCancel(e.original)) throw e;
+    // Fall back to showing every nearby device, in case the browser doesn't support these filters.
+    log(`Filtered search didn't work, showing all devices instead`);
+    return step(`Choose ${label} (all devices)`, () => navigator.bluetooth.requestDevice({ acceptAllDevices: true, optionalServices }));
+  }
+}
 
 class Emitter {
   constructor() { this.l = {}; }
@@ -40,10 +102,8 @@ export class Treadmill extends Emitter {
 
   async pick() {
     this.manualDisconnect = false;
-    this.device = await navigator.bluetooth.requestDevice({
-      filters: [{ services: [FTMS] }, { namePrefix: 'KICKR RUN' }, { namePrefix: 'KICKR' }],
-      optionalServices: [FTMS],
-    });
+    this.device = await chooseDevice([{ services: [FTMS] }, { namePrefix: 'KICKR' }], [FTMS], 'treadmill');
+    log(`Selected: ${this.device.name || '(no name)'} id=${this.device.id}`);
     this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
     await this.connect();
   }
@@ -51,17 +111,18 @@ export class Treadmill extends Emitter {
   async connect() {
     if (!this.device) return;
     this.setStatus(this.status === 'reconnecting' ? 'reconnecting' : 'connecting');
-    const server = await this.device.gatt.connect();
-    const svc = await server.getPrimaryService(FTMS);
-    const data = await svc.getCharacteristic(TREADMILL_DATA);
+    const server = await step('Connect to treadmill', () => gattConnect(this.device));
+    const svc = await step('Find fitness machine service (FTMS)', () => server.getPrimaryService(FTMS));
+    const data = await step('Find treadmill data', () => svc.getCharacteristic(TREADMILL_DATA));
     this._onData ||= (e) => this.onData(e.target.value);
     data.removeEventListener('characteristicvaluechanged', this._onData);
     data.addEventListener('characteristicvaluechanged', this._onData);
-    await data.startNotifications();
+    await step('Start treadmill data', () => data.startNotifications());
     try {
       const r = await (await svc.getCharacteristic(INCLINE_RANGE)).readValue();
       this.inclineRange = { min: r.getInt16(0, true) / 10, max: r.getInt16(2, true) / 10, inc: r.getUint16(4, true) / 10 || 0.5 };
-    } catch { /* optional */ }
+      log(`Incline range ${this.inclineRange.min}% to ${this.inclineRange.max}% in ${this.inclineRange.inc}% steps`);
+    } catch (e) { log('No incline range characteristic: ' + errText(e)); }
     try {
       const st = await svc.getCharacteristic(MACHINE_STATUS);
       this._onSt ||= (e) => this.emit('machineStatus', e.target.value);
@@ -77,8 +138,10 @@ export class Treadmill extends Emitter {
       await this.cp.startNotifications();
       this.hasControl = false;
       await this.requestControl();
+      log(this.hasControl ? 'Treadmill granted control (incline)' : 'Treadmill did not grant control: ' + this.lastError);
     } catch (err) {
-      this.lastError = 'Incline control not available: ' + err.message;
+      this.lastError = 'Incline control not available: ' + errText(err);
+      log(this.lastError);
       this.cp = null;
     }
     this.retries = 0;
@@ -87,6 +150,7 @@ export class Treadmill extends Emitter {
   }
 
   onDisconnect() {
+    log('Treadmill disconnected');
     this.hasControl = false;
     this.cp = null;
     if (this.manualDisconnect) { this.setStatus('disconnected'); return; }
@@ -195,14 +259,15 @@ export class HeartRate extends Emitter {
 
   async pick() {
     this.manualDisconnect = false;
-    this.device = await navigator.bluetooth.requestDevice({ filters: [{ services: [HR_SERVICE] }] });
+    this.device = await chooseDevice([{ services: [HR_SERVICE] }], [HR_SERVICE], 'heart rate strap');
+    log(`Selected: ${this.device.name || '(no name)'}`);
     this.device.addEventListener('gattserverdisconnected', () => this.onDisconnect());
     await this.connect();
   }
   async connect() {
     this.setStatus(this.status === 'reconnecting' ? 'reconnecting' : 'connecting');
-    const server = await this.device.gatt.connect();
-    const ch = await (await server.getPrimaryService(HR_SERVICE)).getCharacteristic(HR_MEASUREMENT);
+    const server = await step('Connect to heart rate strap', () => gattConnect(this.device));
+    const ch = await step('Find heart rate service', async () => (await server.getPrimaryService(HR_SERVICE)).getCharacteristic(HR_MEASUREMENT));
     this._onHr ||= (e) => {
       const dv = e.target.value;
       const flags = dv.getUint8(0);
@@ -212,7 +277,7 @@ export class HeartRate extends Emitter {
     };
     ch.removeEventListener('characteristicvaluechanged', this._onHr);
     ch.addEventListener('characteristicvaluechanged', this._onHr);
-    await ch.startNotifications();
+    await step('Start heart rate', () => ch.startNotifications());
     this.retries = 0;
     this.setStatus('connected');
   }
