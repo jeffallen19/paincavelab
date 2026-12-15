@@ -1,19 +1,19 @@
 // PainCave Lab: app shell, router and views.
 
-import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.3.0';
-import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.3.0';
+import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.4.0';
+import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.4.0';
 import {
   STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, exampleWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
-} from './workout.js?v=0.3.0';
-import { Engine } from './engine.js?v=0.3.0';
-import { unlockAudio, keepAwake } from './audio.js?v=0.3.0';
-import { drawHr, zoneOf } from './charts.js?v=0.3.0';
-import { encodeRun } from './fit.js?v=0.3.0';
+} from './workout.js?v=0.4.0';
+import { Engine } from './engine.js?v=0.4.0';
+import { unlockAudio, keepAwake } from './audio.js?v=0.4.0';
+import { drawHr, zoneOf } from './charts.js?v=0.4.0';
+import { encodeRun } from './fit.js?v=0.4.0';
 import {
   esc, fmtTime, parseTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev,
   fmtAmount, fmtDate, download, uid, M_PER_MI, APP_VERSION,
-} from './util.js?v=0.3.0';
+} from './util.js?v=0.4.0';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -352,9 +352,10 @@ async function viewEdit(id) {
         <div class="row add-row inner">
           <button class="btn ghost sm" data-add="step" data-into="${n.id}">+ Step</button>
           <button class="btn ghost sm" data-add="repeat" data-into="${n.id}">+ Repeat</button>
-          ${n.between ? '' : `<button class="btn ghost sm" data-add="between" data-into="${n.id}">+ Recovery between reps</button>`}
+          ${n.between ? '' : `<button class="btn ghost sm" data-add="between" data-into="${n.id}">+ Recovery after each rep</button>`}
         </div>
-        ${n.between ? `<div class="between">${stepRow(n.between, { between: true, betweenLabel: 'Between reps', noOpen: true })}</div>` : ''}
+        ${n.between ? `<div class="between">${stepRow(n.between, { between: true, betweenLabel: 'Recovery after each rep', noOpen: true })}
+          <label class="check small skiplast"><input type="checkbox" data-skiplast="${n.id}" ${n.skipLast ? 'checked' : ''}> Skip after the last rep</label></div>` : ''}
       </div>`;
   };
 
@@ -379,6 +380,11 @@ async function viewEdit(id) {
   page.addEventListener('input', (e) => { if (e.target.matches('[data-f="incline"],[data-f="label"],.cnt')) onField(e, true); });
   function onField(e, live = false) {
     const el = e.target;
+    if (el.dataset.skiplast) {
+      nodes().get(el.dataset.skiplast).node.skipLast = el.checked;
+      renderSummary(); save();
+      return;
+    }
     const f = el.dataset.f;
     const host = el.closest('[data-id]');
     if (!f || !host) return;

@@ -1,7 +1,7 @@
 // Minimal FIT activity encoder: file_id, events, 1 Hz records, one lap per workout step, session, activity.
 // Upload the result to Strava or Garmin Connect as a treadmill run.
 
-import { typeInfo } from './workout.js?v=0.3.0';
+import { typeInfo } from './workout.js?v=0.4.0';
 
 const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in unix seconds
 const fitTime = (ms) => Math.round(ms / 1000) - FIT_EPOCH;
