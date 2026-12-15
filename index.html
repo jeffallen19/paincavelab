@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#0d1117">
+  <title>PainCave Lab</title>
+  <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="icons/icon.svg">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <header id="topbar">
+    <a class="brand" href="#/workouts">PainCave <b>Lab</b></a>
+    <nav>
+      <a href="#/workouts" data-nav="workouts">Workouts</a>
+      <a href="#/history" data-nav="history">History</a>
+      <a href="#/settings" data-nav="settings">Settings</a>
+    </nav>
+    <div class="devices">
+      <button class="pill" id="pill-tm" data-dev="tm"><span class="dot"></span><span class="lbl">Treadmill</span></button>
+      <button class="pill" id="pill-hr" data-dev="hr"><span class="dot"></span><span class="lbl">Heart rate</span></button>
+    </div>
+  </header>
+  <main id="view"></main>
+  <div id="toast" hidden></div>
+  <div id="modal" hidden></div>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
