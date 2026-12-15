@@ -1,10 +1,10 @@
 // Workout engine: advances through flattened steps, sets incline, records 1 Hz samples,
 // and snapshots itself to IndexedDB every few seconds so a crash or reload can resume.
 
-import { db } from './db.js?v=0.3.0';
-import { uid, toMeters } from './util.js?v=0.3.0';
-import { stepIncrement } from './workout.js?v=0.3.0';
-import { beep, speak } from './audio.js?v=0.3.0';
+import { db } from './db.js?v=0.4.0';
+import { uid, toMeters } from './util.js?v=0.4.0';
+import { stepIncrement } from './workout.js?v=0.4.0';
+import { beep, speak } from './audio.js?v=0.4.0';
 
 const SNAPSHOT_EVERY = 5; // seconds of workout time
 

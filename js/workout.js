@@ -5,10 +5,11 @@
 // Step    = { id, kind:'step', type, measure:'time'|'distance'|'open', value:{min,max}, unit:'mi'|'km'|'m'|null,
 //             incline:number, label:string }
 //   value is seconds for time, or a number in `unit` for distance. max == null (or == min) means no range.
-// Repeat  = { id, kind:'repeat', count:{min,max}, children: Node[], between: Step|null }
-//   `between` runs between iterations (not after the last one), e.g. "90 s jog between reps".
+// Repeat  = { id, kind:'repeat', count:{min,max}, children: Node[], between: Step|null, skipLast?: bool }
+//   `between` is the recovery that runs after each rep, including the last one
+//   (unless skipLast is set), e.g. "400 fast, 90 s jog" × 4.
 
-import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.3.0';
+import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.4.0';
 
 export const STEP_TYPES = [
   { id: 'warmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
@@ -147,7 +148,7 @@ export function describeNode(n) {
   if (n.kind === 'step') return describeStep(n);
   const c = isRange(n.count) ? `${n.count.min}–${n.count.max}` : n.count.min;
   const inner = n.children.map(describeNode).join(', ');
-  const btw = n.between ? ` w/ ${describeStep(n.between)} between` : '';
+  const btw = n.between ? ` + ${describeStep(n.between)} after each${n.skipLast ? ' (not the last)' : ''}` : '';
   return `${c} × (${inner})${btw}`;
 }
 
@@ -184,7 +185,7 @@ export function flatten(workout, choices = {}) {
         for (let i = 1; i <= count; i++) {
           const c2 = [...ctx, { label, i, n: count }];
           walk(n.children, c2, depth + 1);
-          if (n.between && i < count) emit({ ...n.between, __between: true }, c2);
+          if (n.between && (i < count || !n.skipLast)) emit({ ...n.between, __between: true }, c2);
         }
       }
     }
