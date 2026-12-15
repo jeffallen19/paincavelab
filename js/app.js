@@ -1,7 +1,7 @@
 // PainCave Lab: app shell, router and views.
 
 import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js';
-import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported } from './ble.js';
+import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js';
 import {
   STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, exampleWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
@@ -91,10 +91,30 @@ async function connectDevice(key) {
   try {
     await dev.pick();
   } catch (e) {
-    if (e.name !== 'NotFoundError') toast(`Couldn't connect: ${e.message}`);
     dev.setStatus?.('disconnected');
     updatePills();
+    if (isCancel(e.original || e)) return;
+    showBleError(key === 'tm' ? 'treadmill' : 'heart rate strap', e);
   }
+}
+
+function showBleError(what, e) {
+  const tips = what === 'treadmill'
+    ? `<li>Close Zwift, the Wahoo app and any other app that might be connected to the KICKR RUN, then try again. The treadmill may only allow one app to control it.</li>
+       <li>If the device list was empty, wake the treadmill (press a button or start the belt) and make sure Bluetooth is on in iPad Settings and allowed for Bluefy.</li>
+       <li>If it still fails, turn the treadmill off and on, then try once more.</li>`
+    : `<li>Wet the strap and put it on so it wakes up.</li><li>Close other apps that might be connected to it.</li>`;
+  modal(`<h2>Couldn't connect the ${what}</h2>
+    <p class="err">${esc('original' in e ? e.message : errText(e))}</p>
+    <ul class="small">${tips}</ul>
+    <details><summary class="small">Bluetooth log</summary><pre class="log">${esc(bleLog.slice(-25).join('\n'))}</pre></details>
+    <div class="row end"><button class="btn ghost" id="copylog">Copy log</button><button class="btn" data-close>OK</button></div>`);
+  $('#copylog').onclick = () => copyLog();
+}
+
+async function copyLog() {
+  const text = [navigator.userAgent, ...bleLog].join('\n');
+  try { await navigator.clipboard.writeText(text); toast('Log copied'); } catch { toast('Couldn\'t copy. Take a screenshot instead.'); }
 }
 
 // ---------------- router ----------------
@@ -894,6 +914,12 @@ async function viewSettings() {
         <h2>Simulator</h2>
         <label class="check"><input type="checkbox" id="sim" ${app.sim ? 'checked' : ''}> Use simulated treadmill and heart rate (to try the app without equipment)</label>
       </section>
+      <section>
+        <h2>Bluetooth log</h2>
+        <p class="muted small">What happened on the last connection attempts. Copy it and paste it to Claude if a device won't connect.</p>
+        <pre class="log" id="blelog">${esc(bleLog.join('\n') || 'Nothing yet.')}</pre>
+        <div class="row"><button class="btn ghost" id="copylog">Copy log</button></div>
+      </section>
       <section class="muted small">
         <h2>About</h2>
         <p>PainCave Lab talks to the KICKR RUN through Bluetooth FTMS and to any standard heart rate strap. On iPad, open it in the Bluefy browser, since Safari has no Web Bluetooth. Set iPad Auto-Lock to Never while running if the screen dims.</p>
@@ -923,6 +949,7 @@ async function viewSettings() {
     s.estPace[inp.dataset.pace] = Math.round(v);
     await persist();
   }));
+  $('#copylog').onclick = () => copyLog();
   $('#sim').onchange = async (e) => {
     s.sim = e.target.checked;
     app.sim = s.sim;
