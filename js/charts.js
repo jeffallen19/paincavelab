@@ -1,7 +1,7 @@
 // Canvas charts: heart rate over the workout, colored by zone, with optional pace/speed line.
 
-import { fmtTime } from './util.js';
-import { typeInfo } from './workout.js';
+import { fmtTime } from './util.js?v=0.3.0';
+import { typeInfo } from './workout.js?v=0.3.0';
 
 export function zoneOf(hr, zones) {
   if (!hr) return -1;

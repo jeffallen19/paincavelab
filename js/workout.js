@@ -8,7 +8,7 @@
 // Repeat  = { id, kind:'repeat', count:{min,max}, children: Node[], between: Step|null }
 //   `between` runs between iterations (not after the last one), e.g. "90 s jog between reps".
 
-import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js';
+import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.3.0';
 
 export const STEP_TYPES = [
   { id: 'warmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
