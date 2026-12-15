@@ -213,3 +213,4 @@ body.paused .cur { filter: saturate(0.3); }
 .log { background: #0a0d12; border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-word; }
 .sheet ul { padding-left: 20px; }
 .sheet li { margin: 6px 0; }
+.brand .ver { font-size: 11px; color: var(--muted); font-weight: 400; }

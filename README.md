@@ -53,3 +53,8 @@ To run locally: `python3 -m http.server` in this folder and open http://localhos
 | `js/fit.js` | FIT file encoder |
 | `js/charts.js` | Heart rate graph |
 | `js/db.js` | IndexedDB storage and default settings |
+
+## Releasing a change
+
+Run `./bump-version.sh 0.4.0` (with the next number) before merging. It stamps the version on every script and
+stylesheet URL so Bluefy loads the new files instead of cached ones. The version shows next to the logo.

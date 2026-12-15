@@ -1,5 +1,7 @@
 // Units, formatting and small helpers.
 
+export const APP_VERSION = '0.3.0';
+
 export const M_PER_MI = 1609.344;
 export const M_PER_KM = 1000;
 

@@ -1,19 +1,19 @@
 // PainCave Lab: app shell, router and views.
 
-import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js';
-import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js';
+import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.3.0';
+import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.3.0';
 import {
   STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, exampleWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
-} from './workout.js';
-import { Engine } from './engine.js';
-import { unlockAudio, keepAwake } from './audio.js';
-import { drawHr, zoneOf } from './charts.js';
-import { encodeRun } from './fit.js';
+} from './workout.js?v=0.3.0';
+import { Engine } from './engine.js?v=0.3.0';
+import { unlockAudio, keepAwake } from './audio.js?v=0.3.0';
+import { drawHr, zoneOf } from './charts.js?v=0.3.0';
+import { encodeRun } from './fit.js?v=0.3.0';
 import {
   esc, fmtTime, parseTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev,
-  fmtAmount, fmtDate, download, uid, M_PER_MI,
-} from './util.js';
+  fmtAmount, fmtDate, download, uid, M_PER_MI, APP_VERSION,
+} from './util.js?v=0.3.0';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -32,6 +32,7 @@ window.__app = app; // handy for debugging
 // ---------------- boot ----------------
 
 async function boot() {
+  $('.brand').insertAdjacentHTML('beforeend', ` <small class="ver">v${APP_VERSION}</small>`);
   app.settings = await loadSettings();
   app.sim = app.settings.sim || new URLSearchParams(location.search).has('sim');
   makeDevices();
@@ -113,7 +114,7 @@ function showBleError(what, e) {
 }
 
 async function copyLog() {
-  const text = [navigator.userAgent, ...bleLog].join('\n');
+  const text = [`PainCave Lab v${APP_VERSION}`, navigator.userAgent, ...bleLog].join('\n');
   try { await navigator.clipboard.writeText(text); toast('Log copied'); } catch { toast('Couldn\'t copy. Take a screenshot instead.'); }
 }
 
@@ -922,6 +923,7 @@ async function viewSettings() {
       </section>
       <section class="muted small">
         <h2>About</h2>
+        <p><b>Version ${APP_VERSION}</b></p>
         <p>PainCave Lab talks to the KICKR RUN through Bluetooth FTMS and to any standard heart rate strap. On iPad, open it in the Bluefy browser, since Safari has no Web Bluetooth. Set iPad Auto-Lock to Never while running if the screen dims.</p>
       </section>
     </div>`;
