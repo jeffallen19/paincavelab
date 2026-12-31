@@ -1,19 +1,23 @@
 // PainCave Lab: app shell, router and views.
 
-import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.4.0';
-import { Treadmill, HeartRate, SimTreadmill, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.4.0';
+import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.5.0';
+import { Treadmill, Trainer, HeartRate, SimTreadmill, SimTrainer, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.5.0';
 import {
   STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, exampleWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
-} from './workout.js?v=0.4.0';
-import { Engine } from './engine.js?v=0.4.0';
-import { unlockAudio, keepAwake } from './audio.js?v=0.4.0';
-import { drawHr, zoneOf } from './charts.js?v=0.4.0';
-import { encodeRun } from './fit.js?v=0.4.0';
+  BIKE_STEP_TYPES, sportOf, newBikeStep, newBikeRepeat, newBikeWorkout, exampleBikeWorkouts, freeRideWorkout,
+} from './workout.js?v=0.5.0';
+import { Engine } from './engine.js?v=0.5.0';
+import { BikeEngine } from './bikeengine.js?v=0.5.0';
+import { toWatts, fromWatts, profileNeeds, profileSvg, rideSummaryText } from './bike.js?v=0.5.0';
+import { profileFields, bindProfile, viewRobo, viewRide, viewRideDetail, rideStatTiles } from './ride.js?v=0.5.0';
+import { unlockAudio, keepAwake } from './audio.js?v=0.5.0';
+import { drawHr, zoneOf } from './charts.js?v=0.5.0';
+import { encodeRun } from './fit.js?v=0.5.0';
 import {
   esc, fmtTime, parseTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev,
   fmtAmount, fmtDate, download, uid, M_PER_MI, APP_VERSION,
-} from './util.js?v=0.4.0';
+} from './util.js?v=0.5.0';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -22,7 +26,8 @@ const view = $('#view');
 const app = {
   settings: null,
   sim: false,
-  tm: null,
+  tm: null, // treadmill
+  bike: null, // trainer
   hr: null,
   engine: null,
   cleanup: [],
@@ -41,44 +46,59 @@ async function boot() {
     await db.put('workouts', exampleWorkout());
     await db.kvSet('seeded', true);
   }
+  if (!(await db.kvGet('seededBike'))) {
+    for (const w of exampleBikeWorkouts()) await db.put('workouts', w);
+    await db.kvSet('seededBike', true);
+  }
 
   window.addEventListener('hashchange', route);
   $$('.pill').forEach((b) => b.addEventListener('click', () => connectDevice(b.dataset.dev)));
+  document.body.dataset.sport = app.settings.sport;
   await route();
 
   const active = await db.kvGet('activeRun');
   if (active && !app.engine) offerRecovery(active);
 }
 
+const DEVICES = { tm: 'Treadmill', bike: 'Trainer', hr: 'Heart rate' };
+
 function makeDevices() {
   app.tm?.disconnect?.();
+  app.bike?.disconnect?.();
   app.hr?.disconnect?.();
   if (app.sim) {
     app.tm = new SimTreadmill();
-    app.hr = new SimHeartRate(app.tm);
+    app.bike = new SimTrainer();
+    app.hr = new SimHeartRate(app.tm, app.bike);
   } else {
     app.tm = new Treadmill();
+    app.bike = new Trainer();
     app.hr = new HeartRate();
   }
-  for (const [key, dev] of [['tm', app.tm], ['hr', app.hr]]) {
+  for (const key of Object.keys(DEVICES)) {
+    const dev = app[key];
     dev.on('status', () => updatePills());
+    if (key === 'bike') {
+      dev.on('status', (st) => { if (st === 'connected' && !dev.mode) toast(dev.lastError); });
+      dev.on('target', (t, ok) => { if (!ok) toast(dev.lastError || 'Target change failed'); });
+    }
     if (key === 'tm') dev.on('incline', (p, ok) => { if (!ok) toast(dev.lastError || 'Incline change failed'); });
   }
   updatePills();
 }
 
 function updatePills() {
-  for (const [key, dev] of [['tm', app.tm], ['hr', app.hr]]) {
+  for (const [key, label] of Object.entries(DEVICES)) {
+    const dev = app[key];
     $$(`[data-dev="${key}"]`).forEach((p) => {
       p.dataset.status = dev.status;
-      const label = key === 'tm' ? 'Treadmill' : 'Heart rate';
       $('.lbl', p).textContent = dev.status === 'connected' ? dev.name : dev.status === 'disconnected' ? `Connect ${label.toLowerCase()}` : `${label}: ${dev.status}…`;
     });
   }
 }
 
 async function connectDevice(key) {
-  const dev = key === 'tm' ? app.tm : app.hr;
+  const dev = app[key];
   if (dev.status === 'connected' || dev.status === 'connecting') {
     if (dev.status === 'connected' && !app.engine && (await confirmBox(`Disconnect ${dev.name}?`, 'Disconnect'))) dev.disconnect();
     return;
@@ -95,7 +115,7 @@ async function connectDevice(key) {
     dev.setStatus?.('disconnected');
     updatePills();
     if (isCancel(e.original || e)) return;
-    showBleError(key === 'tm' ? 'treadmill' : 'heart rate strap', e);
+    showBleError({ tm: 'treadmill', bike: 'trainer', hr: 'heart rate strap' }[key], e);
   }
 }
 
@@ -104,6 +124,10 @@ function showBleError(what, e) {
     ? `<li>Close Zwift, the Wahoo app and any other app that might be connected to the KICKR RUN, then try again. The treadmill may only allow one app to control it.</li>
        <li>If the device list was empty, wake the treadmill (press a button or start the belt) and make sure Bluetooth is on in iPad Settings and allowed for Bluefy.</li>
        <li>If it still fails, turn the treadmill off and on, then try once more.</li>`
+    : what === 'trainer'
+    ? `<li>Give the pedals a few turns so the KICKR CORE wakes up. Its LEDs should be lit.</li>
+       <li>Close Zwift, the Wahoo app and any bike computer that might be connected to it, then try again.</li>
+       <li>If it still fails, unplug the trainer for a few seconds and plug it back in.</li>`
     : `<li>Wet the strap and put it on so it wakes up.</li><li>Close other apps that might be connected to it.</li>`;
   modal(`<h2>Couldn't connect the ${what}</h2>
     <p class="err">${esc('original' in e ? e.message : errText(e))}</p>
@@ -129,8 +153,8 @@ async function route() {
     return;
   }
   document.body.classList.toggle('running', name === 'run');
-  $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (name === 'edit' && a.dataset.nav === 'workouts')));
-  const views = { workouts: viewWorkouts, edit: viewEdit, start: viewStart, run: viewRun, history: viewHistory, run_detail: viewRunDetail, settings: viewSettings };
+  $$('[data-nav]').forEach((a) => a.classList.toggle('on', a.dataset.nav === name || (['edit', 'robo'].includes(name) && a.dataset.nav === 'workouts')));
+  const views = { workouts: viewWorkouts, edit: viewEdit, start: viewStart, run: viewRun, history: viewHistory, run_detail: viewRunDetail, settings: viewSettings, robo: () => viewRobo(ui) };
   const fn = name === 'history' && arg ? viewRunDetail : views[name] || viewWorkouts;
   window.scrollTo(0, 0);
   await fn(arg);
@@ -165,32 +189,73 @@ function confirmBox(text, okLabel = 'OK', danger = true) {
   });
 }
 
-const typeOptions = (sel) => STEP_TYPES.map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${t.name}</option>`).join('');
+// Which side of the app is showing. Decides the workout list and which machine the top bar connects.
+async function setSport(sport) {
+  document.body.dataset.sport = sport;
+  if (app.settings.sport === sport) return;
+  app.settings.sport = sport;
+  await saveSettings(app.settings);
+}
+
+const machinePill = (sport) => (sport === 'bike' ? 'bike' : 'tm');
+const devicePills = (sport) => `<div class="row devices-big">
+  ${[machinePill(sport), 'hr'].map((k) => `<button class="pill big" data-dev="${k}"><span class="dot"></span><span class="lbl">${DEVICES[k]}</span></button>`).join('')}
+</div>`;
+function bindPills(scope) {
+  updatePills();
+  $$(`${scope} .pill`).forEach((b) => b.addEventListener('click', () => connectDevice(b.dataset.dev)));
+}
+
+// Start a workout on the right machine.
+async function launch(w, steps) {
+  const bike = sportOf(w) === 'bike';
+  const dev = bike ? app.bike : app.tm;
+  if (bike) {
+    const need = profileNeeds(steps);
+    if (need.ftp && !app.settings.ftp) return toast('Enter your FTP first. This workout sets power from it.');
+    if (need.weight && !app.settings.weightKg) return toast('Enter your weight first. This workout sets power from it.');
+  }
+  if (dev.status !== 'connected' && !(await confirmBox(bike
+    ? 'The trainer isn\'t connected, so the app can\'t set or read power. Start anyway?'
+    : 'The treadmill isn\'t connected, so the app can\'t set incline or read speed. Start anyway?', 'Start anyway', false))) return;
+  unlockAudio();
+  app.engine = new (bike ? BikeEngine : Engine)({ workout: w, steps, tm: dev, hr: app.hr, settings: app.settings });
+  app.engine.start();
+  location.hash = '#/run';
+}
+
+const typeOptions = (sel) => (BIKE_STEP_TYPES.some((t) => t.id === sel) ? BIKE_STEP_TYPES : STEP_TYPES).map((t) => `<option value="${t.id}" ${t.id === sel ? 'selected' : ''}>${t.name}</option>`).join('');
 
 // ---------------- Workouts list ----------------
 
 async function viewWorkouts() {
-  const list = (await db.all('workouts')).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   const s = app.settings;
+  const sport = s.sport;
+  const bike = sport === 'bike';
+  const list = (await db.all('workouts')).filter((w) => sportOf(w) === sport).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   view.innerHTML = `
     <div class="page">
       <div class="page-head">
-        <h1>Workouts</h1>
+        <div class="row"><h1>Workouts</h1>
+          <div class="seg big" id="sport"><button data-v="run" class="${bike ? '' : 'on'}">Run</button><button data-v="bike" class="${bike ? 'on' : ''}">Bike</button></div></div>
         <div class="row">
-          <button class="btn ghost" id="free">Free run</button>
+          ${bike ? '<button class="btn ghost" id="robo">Robo bike</button>' : ''}
+          <button class="btn ghost" id="free">Free ${bike ? 'ride' : 'run'}</button>
           <button class="btn" id="new">+ New workout</button>
         </div>
       </div>
       ${list.length ? '' : '<p class="muted">No workouts yet. Tap “New workout” to build one.</p>'}
       <div class="cards">
         ${list.map((w) => {
-          const est = summarize(flatten(w), s);
+          const steps = flatten(w);
+          const est = summarize(steps, s);
+          const estText = bike ? rideSummaryText(steps, s) : `≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, s, 1)}`;
           return `<div class="card wcard" data-id="${w.id}">
             <div class="wcard-main" data-act="edit">
               <h3>${esc(w.name)}</h3>
-              <div class="mini-tl">${miniTimeline(w)}</div>
+              ${miniTimeline(w)}
               <p class="muted small">${esc(w.blocks.map(describeNode).join(' → '))}</p>
-              <p class="small">≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, s, 1)}${collectRanges(w.blocks).length ? ' (shortest options)' : ''}</p>
+              <p class="small">${estText}${collectRanges(w.blocks).length ? ' (shortest options)' : ''}</p>
             </div>
             <div class="wcard-actions">
               <button class="btn" data-act="start">Start</button>
@@ -203,11 +268,13 @@ async function viewWorkouts() {
       </div>
     </div>`;
   $('#new').onclick = async () => {
-    const w = newWorkout();
+    const w = bike ? newBikeWorkout() : newWorkout();
     await db.put('workouts', w);
     location.hash = `#/edit/${w.id}`;
   };
-  $('#free').onclick = () => (location.hash = '#/start/free-run');
+  $('#free').onclick = () => (location.hash = bike ? '#/start/free-ride' : '#/start/free-run');
+  if (bike) $('#robo').onclick = () => (location.hash = '#/robo');
+  $$('#sport button').forEach((b) => (b.onclick = async () => { await setSport(b.dataset.v); viewWorkouts(); }));
   $$('.wcard').forEach((card) => {
     const id = card.dataset.id;
     card.addEventListener('click', async (e) => {
@@ -241,10 +308,10 @@ function reId(w) {
   return w;
 }
 
-function miniTimeline(w) {
-  const steps = flatten(w);
+function miniTimeline(w, big = false, steps = flatten(w)) {
+  if (sportOf(w) === 'bike') return profileSvg(steps, app.settings, big ? 'big' : '');
   const total = steps.reduce((a, s) => a + estDuration(s, app.settings), 0) || 1;
-  return steps.map((s) => `<i style="flex:${estDuration(s, app.settings) / total};background:${typeInfo(s.type).color}"></i>`).join('');
+  return `<div class="mini-tl${big ? ' big' : ''}">` + steps.map((s) => `<i style="flex:${estDuration(s, app.settings) / total};background:${typeInfo(s.type).color}"></i>`).join('') + '</div>';
 }
 
 // ---------------- Workout builder ----------------
@@ -252,6 +319,8 @@ function miniTimeline(w) {
 async function viewEdit(id) {
   const w = await db.get('workouts', id);
   if (!w) { location.hash = '#/workouts'; return; }
+  const bike = sportOf(w) === 'bike';
+  await setSport(sportOf(w));
   let saveTimer;
   const save = () => {
     clearTimeout(saveTimer);
@@ -279,9 +348,9 @@ async function viewEdit(id) {
       <div class="row add-row">
         <button class="btn ghost" data-add="step" data-into="root">+ Step</button>
         <button class="btn ghost" data-add="repeat" data-into="root">+ Repeat</button>
-        <button class="btn ghost" data-add="strides" data-into="root">+ Strides</button>
+        ${bike ? '' : '<button class="btn ghost" data-add="strides" data-into="root">+ Strides</button>'}
       </div>
-      <p class="muted small help">Amounts: time as <b>mm:ss</b> (or minutes), distance in mi, km or m. Fill in the second box for a range like 2–3 mi; you pick the value when you start. Incline is set by the app at the start of each step.</p>
+      ${bike ? `<p class="muted small help">Time as <b>mm:ss</b> (or minutes). Fill in the second time box for a range; you pick the value when you start. Power is % of your FTP, watts or W/kg. Fill in the second power box to ramp from one to the other. RPM is a reminder on screen.</p>` : `<p class="muted small help">Amounts: time as <b>mm:ss</b> (or minutes), distance in mi, km or m. Fill in the second box for a range like 2–3 mi; you pick the value when you start. Incline is set by the app at the start of each step.</p>`}
     </div>`;
 
   const nodes = () => {
@@ -302,8 +371,8 @@ async function viewEdit(id) {
     const est = summarize(steps, app.settings);
     const errs = validateWorkout(w);
     $('#summary').innerHTML = `
-      <div class="mini-tl big">${miniTimeline(w)}</div>
-      <div class="small">${steps.length} steps · ≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, app.settings, 1)}
+      ${miniTimeline(w, true)}
+      <div class="small">${steps.length} steps · ${bike ? rideSummaryText(steps, app.settings) : `≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, app.settings, 1)}`}
       ${collectRanges(w.blocks).length ? '<span class="muted">(using the low end of each range)</span>' : ''}</div>
       ${errs.length ? `<div class="err small">${errs.map(esc).join('<br>')}</div>` : ''}`;
   };
@@ -314,17 +383,23 @@ async function viewEdit(id) {
     return `<input class="amt" inputmode="decimal" data-f="${which}" value="${txt}" placeholder="${which === 'max' ? 'to (opt.)' : s.measure === 'time' ? 'mm:ss' : 'amount'}">`;
   };
 
+  const powerInputs = (s) => (s.type === 'freeride' ? '<span class="muted small">no power target</span>' : `
+      <span class="pow"><input class="amt" inputmode="decimal" data-f="pfrom" value="${trimNum(s.power.from)}"><span class="dash">→</span>
+      <input class="amt" inputmode="decimal" data-f="pto" value="${s.power.to != null ? trimNum(s.power.to) : ''}" placeholder="ramp">
+      <select data-f="punit">${[['ftp', '% FTP'], ['w', 'watts'], ['wkg', 'W/kg']].map(([v, n]) => `<option value="${v}" ${v === s.power.unit ? 'selected' : ''}>${n}</option>`).join('')}</select></span>
+      <label class="inc">RPM <input inputmode="numeric" data-f="cadence" value="${s.cadence ?? ''}" placeholder="opt."></label>`);
+
   const stepRow = (s, opts = {}) => `
     <div class="step" data-id="${s.id}" style="--c:${typeInfo(s.type).color}">
       ${opts.betweenLabel ? `<span class="btw-label">${opts.betweenLabel}</span>` : ''}
       <select data-f="type">${typeOptions(s.type)}</select>
       <div class="seg" data-f="measure">
-        ${['distance', 'time', 'open'].filter((m) => m !== 'open' || !opts.noOpen).map((m) => `<button data-v="${m}" class="${s.measure === m ? 'on' : ''}">${m === 'distance' ? 'Dist' : m === 'time' ? 'Time' : 'Open'}</button>`).join('')}
+        ${['distance', 'time', 'open'].filter((m) => (m !== 'open' || !opts.noOpen) && (m !== 'distance' || !bike)).map((m) => `<button data-v="${m}" class="${s.measure === m ? 'on' : ''}">${m === 'distance' ? 'Dist' : m === 'time' ? 'Time' : 'Open'}</button>`).join('')}
       </div>
       ${s.measure === 'open' ? '<span class="muted small grow">until you tap Skip</span>' : `
         ${amountInput(s, 'min')}<span class="dash">–</span>${amountInput(s, 'max')}
-        ${s.measure === 'distance' ? `<select data-f="unit">${['mi', 'km', 'm'].map((u) => `<option ${u === s.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>` : '<span class="unit-sp"></span>'}`}
-      <label class="inc">Incline <input inputmode="decimal" data-f="incline" value="${s.incline}">%</label>
+        ${s.measure === 'distance' ? `<select data-f="unit">${['mi', 'km', 'm'].map((u) => `<option ${u === s.unit ? 'selected' : ''}>${u}</option>`).join('')}</select>` : bike ? '' : '<span class="unit-sp"></span>'}`}
+      ${bike ? powerInputs(s) : `<label class="inc">Incline <input inputmode="decimal" data-f="incline" value="${s.incline}">%</label>`}
       <input class="label-in" data-f="label" value="${esc(s.label || '')}" placeholder="Label (opt.)">
       <div class="acts">
         ${opts.between ? `<button data-a="rmbetween" title="Remove">✕</button>` : `
@@ -392,8 +467,23 @@ async function viewEdit(id) {
     if (!ent) return;
     const n = ent.node;
     if (f === 'type') {
+      const redraw = bike && (n.type === 'freeride') !== (el.value === 'freeride');
       n.type = el.value;
       host.style.setProperty('--c', typeInfo(n.type).color);
+      if (redraw) { render(); save(); return; }
+    } else if (f === 'pfrom' || f === 'pto') {
+      const raw = el.value.trim(), v = parseFloat(raw);
+      if (f === 'pto' && raw === '') n.power.to = null;
+      else if (!(v > 0)) { toast('Could not read that power'); return; }
+      else n.power[f === 'pto' ? 'to' : 'from'] = v;
+    } else if (f === 'punit') {
+      const conv = (v) => (v == null ? null : fromWatts(toWatts(v, n.power.unit, app.settings), el.value, app.settings));
+      n.power = { unit: el.value, from: conv(n.power.from), to: conv(n.power.to) };
+      render(); save();
+      return;
+    } else if (f === 'cadence') {
+      const v = parseInt(el.value, 10);
+      n.cadence = v > 0 ? v : null;
     } else if (f === 'min' || f === 'max') {
       const raw = el.value.trim();
       if (raw === '' && f === 'max') n.value.max = null;
@@ -464,13 +554,14 @@ async function viewEdit(id) {
       const into = add.dataset.into;
       const target = into === 'root' ? w.blocks : nodes().get(into).node;
       const kind = add.dataset.add;
-      if (kind === 'between') target.between = newStep({ type: 'recovery', measure: 'time', value: { min: 90, max: null }, unit: null });
+      if (kind === 'between' && bike) target.between = newBikeStep({ type: 'brecovery', value: { min: 180, max: null }, power: { unit: 'ftp', from: 50, to: null } });
+      else if (kind === 'between') target.between = newStep({ type: 'recovery', measure: 'time', value: { min: 90, max: null }, unit: null });
       else {
         const arr = Array.isArray(target) ? target : target.children;
         const last = arr[arr.length - 1];
-        const n = kind === 'step' ? newStep(last?.kind === 'step' ? { incline: last.incline } : {}) : kind === 'repeat' ? newRepeat() : newStrides();
+        const n = bike ? (kind === 'step' ? newBikeStep() : newBikeRepeat()) : kind === 'step' ? newStep(last?.kind === 'step' ? { incline: last.incline } : {}) : kind === 'repeat' ? newRepeat() : newStrides();
         // New blocks go before a trailing cool-down
-        if (Array.isArray(target) && arr.length && arr[arr.length - 1].type === 'cooldown') arr.splice(arr.length - 1, 0, n);
+        if (Array.isArray(target) && arr.length && ['cooldown', 'bcooldown'].includes(arr[arr.length - 1].type)) arr.splice(arr.length - 1, 0, n);
         else arr.push(n);
       }
       render(); save();
@@ -481,8 +572,10 @@ async function viewEdit(id) {
 // ---------------- Start screen: choose ranges, check devices ----------------
 
 async function viewStart(id) {
-  const w = id === 'free-run' ? freeRunWorkout() : await db.get('workouts', id);
+  const w = id === 'free-run' ? freeRunWorkout() : id === 'free-ride' ? freeRideWorkout() : await db.get('workouts', id);
   if (!w) { location.hash = '#/workouts'; return; }
+  const bike = sportOf(w) === 'bike';
+  await setSport(sportOf(w));
   const ranges = collectRanges(w.blocks);
   const choices = {};
   const saved = (await db.kvGet('choices:' + w.id)) || {};
@@ -508,25 +601,23 @@ async function viewStart(id) {
             </div>
           </div>`).join('')}</div>` : ''}
       <div id="est" class="summary"></div>
+      ${bike ? profileFields(app.settings) : ''}
       <h2>Devices</h2>
-      <div class="row devices-big">
-        <button class="pill big" data-dev="tm"><span class="dot"></span><span class="lbl">Treadmill</span></button>
-        <button class="pill big" data-dev="hr"><span class="dot"></span><span class="lbl">Heart rate</span></button>
-      </div>
-      <p class="muted small">You control speed on the treadmill. The app sets the incline for each step. Start the belt whenever you're ready; the workout clock runs from when you tap Start.</p>
+      ${devicePills(sportOf(w))}
+      <p class="muted small">${bike ? 'The trainer holds the power for each step at any cadence. The target switches on once you start pedalling; the workout clock runs from when you tap Start.' : `You control speed on the treadmill. The app sets the incline for each step. Start the belt whenever you're ready; the workout clock runs from when you tap Start.`}</p>
       <div class="row"><button class="btn huge" id="go">Start workout</button></div>
     </div>`;
-  updatePills();
-  $$('.devices-big .pill').forEach((b) => b.addEventListener('click', () => connectDevice(b.dataset.dev)));
+  bindPills('.devices-big');
 
   const renderEst = () => {
     ranges.forEach((r, i) => ($(`.choice[data-i="${i}"] .val`).textContent = fmtChoice(r, choices[r.node.id])));
     const steps = flatten(w, choices);
     const est = summarize(steps, app.settings);
-    $('#est').innerHTML = `<div class="mini-tl big">${steps.map((s) => `<i style="flex:${estDuration(s, app.settings)};background:${typeInfo(s.type).color}"></i>`).join('')}</div>
-      <div class="small">${steps.length} steps · ≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, app.settings, 1)}</div>`;
+    $('#est').innerHTML = `${miniTimeline(w, true, steps)}
+      <div class="small">${steps.length} step${steps.length === 1 ? '' : 's'} · ${bike ? rideSummaryText(steps, app.settings) : `≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, app.settings, 1)}`}</div>`;
   };
   renderEst();
+  if (bike) bindProfile(ui, renderEst);
   $$('.choice').forEach((el) => el.addEventListener('click', (e) => {
     const d = +e.target.closest('[data-d]')?.dataset.d;
     if (!d) return;
@@ -538,13 +629,8 @@ async function viewStart(id) {
   }));
   $('#back').onclick = () => history.back();
   $('#go').onclick = async () => {
-    if (app.tm.status !== 'connected' && !(await confirmBox('The treadmill isn\'t connected, so the app can\'t set incline or read speed. Start anyway?', 'Start anyway', false))) return;
-    unlockAudio();
     if (ranges.length) await db.kvSet('choices:' + w.id, choices);
-    const steps = flatten(w, choices);
-    app.engine = new Engine({ workout: w, steps, tm: app.tm, hr: app.hr, settings: app.settings });
-    app.engine.start();
-    location.hash = '#/run';
+    await launch(w, flatten(w, choices));
   };
 }
 
@@ -564,7 +650,8 @@ function offerRecovery(snap) {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (!a) return;
     close();
-    const eng = new Engine({ tm: app.tm, hr: app.hr, settings: app.settings, snapshot: snap });
+    const bike = snap.sport === 'bike';
+    const eng = new (bike ? BikeEngine : Engine)({ tm: bike ? app.bike : app.tm, hr: app.hr, settings: app.settings, snapshot: snap });
     if (a === 'discard') { if (await confirmBox('Discard this workout recording?', 'Discard')) await eng.discard(); else offerRecovery(snap); return; }
     if (a === 'save') {
       eng.endedAt = snap.savedAt;
@@ -590,6 +677,8 @@ function viewRun() {
   if (!eng) { location.hash = '#/workouts'; return; }
   const s = app.settings;
   keepAwake(true);
+  document.body.dataset.sport = eng.sport;
+  if (eng.sport === 'bike') { runEngineView(viewRide(ui)); return; }
   view.innerHTML = `
     <div class="run">
       <div class="run-top">
@@ -728,9 +817,15 @@ function viewRun() {
   };
 
   renderStep();
+  runEngineView(render, renderStep);
+}
+
+// Keep a run or ride screen in step with the engine, and save when it finishes.
+function runEngineView(render, renderStep) {
+  const eng = app.engine;
   render();
   const off = eng.on(async (ev) => {
-    if (ev === 'step') renderStep();
+    if (ev === 'step') renderStep?.();
     if (ev === 'state' && eng.state === 'finished') {
       render();
       keepAwake(false);
@@ -750,13 +845,13 @@ function showFinish(run) {
   const s = app.settings;
   const { el, close } = modal(`
     <h2>Workout complete</h2>
-    <div class="stats">
+    <div class="stats">${run.sport === 'bike' ? rideStatTiles(ui, run) : `
       ${stat('Time', fmtTime(run.activeSec))}
       ${stat('Distance', fmtDist(run.distance, s))}
       ${stat('Avg pace', fmtPace(run.distance / run.activeSec, s) + paceUnit(s))}
       ${stat('Avg HR', run.avgHr ?? '--')}
       ${stat('Max HR', run.maxHr ?? '--')}
-      ${stat('Climb', fmtElev(run.climb, s))}
+      ${stat('Climb', fmtElev(run.climb, s))}`}
     </div>
     <div class="row end">
       <button class="btn ghost" data-a="fit">Download .fit</button>
@@ -788,14 +883,14 @@ async function viewHistory() {
   view.innerHTML = `
     <div class="page">
       <div class="page-head"><h1>History</h1></div>
-      ${runs.length ? '' : '<p class="muted">No runs yet.</p>'}
+      ${runs.length ? '' : '<p class="muted">Nothing here yet. Finished runs and rides are saved here.</p>'}
       <table class="tbl hist">
-        ${runs.length ? `<thead><tr><th>Date</th><th>Workout</th><th>Time</th><th>Distance</th><th>Pace</th><th>Avg HR</th><th></th></tr></thead>` : ''}
+        ${runs.length ? `<thead><tr><th>Date</th><th>Workout</th><th>Time</th><th>Distance</th><th>Pace / power</th><th>Avg HR</th><th></th></tr></thead>` : ''}
         <tbody>${runs.map((r) => `
           <tr data-id="${r.id}">
-            <td>${fmtDate(r.startedAt)}</td><td>${esc(r.name)}${r.sim ? ' <span class="tag">sim</span>' : ''}</td>
+            <td>${fmtDate(r.startedAt)}</td><td><span class="tag">${r.sport === 'bike' ? 'bike' : 'run'}</span> ${esc(r.name)}${r.sim ? ' <span class="tag">sim</span>' : ''}</td>
             <td>${fmtTime(r.activeSec)}</td><td>${fmtDist(r.distance, s)}</td>
-            <td>${fmtPace(r.distance / r.activeSec, s)}${paceUnit(s)}</td><td>${r.avgHr ?? '--'}</td>
+            <td>${r.sport === 'bike' ? `${r.avgPower ?? '--'} W` : fmtPace(r.distance / r.activeSec, s) + paceUnit(s)}</td><td>${r.avgHr ?? '--'}</td>
             <td><button class="btn ghost sm" data-fit>.fit</button></td>
           </tr>`).join('')}</tbody>
       </table>
@@ -810,6 +905,7 @@ async function viewHistory() {
 async function viewRunDetail(id) {
   const r = await db.get('runs', id);
   if (!r) { location.hash = '#/history'; return; }
+  if (r.sport === 'bike') { bindDetail(r, viewRideDetail(ui, r)); return; }
   const s = app.settings;
   const lapStats = r.laps.map((l) => {
     const ss = r.samples.filter((x) => x.t > l.startT && x.t <= l.endT);
@@ -864,13 +960,17 @@ async function viewRunDetail(id) {
       </table>
     </div>`;
   const draw = () => drawHr($('#hrc'), { samples: r.samples, xMax: r.activeSec, zones: s.hrZones, maxHr: s.maxHr, laps: r.laps, speed: true });
+  bindDetail(r, draw);
+}
+
+function bindDetail(r, draw) {
   draw();
   window.addEventListener('resize', draw);
   app.cleanup.push(() => window.removeEventListener('resize', draw));
   $('#back').onclick = () => (location.hash = '#/history');
   $('#fit').onclick = () => downloadFit(r);
   $('#del').onclick = async () => {
-    if (await confirmBox('Delete this run?', 'Delete')) { await db.del('runs', r.id); location.hash = '#/history'; }
+    if (await confirmBox(`Delete this ${r.sport === 'bike' ? 'ride' : 'run'}?`, 'Delete')) { await db.del('runs', r.id); location.hash = '#/history'; }
   };
 }
 
@@ -887,6 +987,11 @@ async function viewSettings() {
           <button data-v="imperial" class="${s.units !== 'metric' ? 'on' : ''}">Imperial (mi, mph)</button>
           <button data-v="metric" class="${s.units === 'metric' ? 'on' : ''}">Metric (km, km/h)</button>
         </div>
+      </section>
+      <section>
+        <h2>Cycling</h2>
+        <p class="muted small">FTP sets the power for % FTP workouts. Weight sets the power for W/kg targets and the robo bike.</p>
+        ${profileFields(s)}
       </section>
       <section>
         <h2>Heart rate zones</h2>
@@ -919,7 +1024,7 @@ async function viewSettings() {
       </section>
       <section>
         <h2>Simulator</h2>
-        <label class="check"><input type="checkbox" id="sim" ${app.sim ? 'checked' : ''}> Use simulated treadmill and heart rate (to try the app without equipment)</label>
+        <label class="check"><input type="checkbox" id="sim" ${app.sim ? 'checked' : ''}> Use simulated treadmill, trainer and heart rate (to try the app without equipment)</label>
       </section>
       <section>
         <h2>Bluetooth log</h2>
@@ -930,10 +1035,11 @@ async function viewSettings() {
       <section class="muted small">
         <h2>About</h2>
         <p><b>Version ${APP_VERSION}</b></p>
-        <p>PainCave Lab talks to the KICKR RUN through Bluetooth FTMS and to any standard heart rate strap. On iPad, open it in the Bluefy browser, since Safari has no Web Bluetooth. Set iPad Auto-Lock to Never while running if the screen dims.</p>
+        <p>PainCave Lab talks to the KICKR RUN and KICKR CORE through Bluetooth FTMS and to any standard heart rate strap. On iPad, open it in the Bluefy browser, since Safari has no Web Bluetooth. Set iPad Auto-Lock to Never during workouts if the screen dims.</p>
       </section>
     </div>`;
   const persist = async () => { await saveSettings(app.settings); toast('Saved'); };
+  bindProfile(ui, () => toast('Saved'));
   $$('#units button').forEach((b) => (b.onclick = async () => { s.units = b.dataset.v; await persist(); viewSettings(); }));
   $$('.zones input').forEach((inp) => (inp.onchange = async () => {
     const i = +inp.closest('tr').dataset.i, f = inp.dataset.f;
@@ -982,5 +1088,8 @@ async function viewSettings() {
     } catch (err) { toast('Restore failed: ' + err.message); }
   };
 }
+
+// Everything the bike screens (ride.js) need from here.
+const ui = { app, view, $, $$, db, saveSettings, toast, confirmBox, stat, devicePills, bindPills, launch };
 
 boot();

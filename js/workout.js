@@ -5,11 +5,14 @@
 // Step    = { id, kind:'step', type, measure:'time'|'distance'|'open', value:{min,max}, unit:'mi'|'km'|'m'|null,
 //             incline:number, label:string }
 //   value is seconds for time, or a number in `unit` for distance. max == null (or == min) means no range.
+// Bike workouts have `sport: 'bike'` (missing means run). Their steps are by time (or open) and carry:
+//   power: { unit:'ftp'|'w'|'wkg', from, to|null }   `to` makes it a ramp; ignored for type 'freeride'
+//   cadence: number|null                             suggested rpm, display only
 // Repeat  = { id, kind:'repeat', count:{min,max}, children: Node[], between: Step|null, skipLast?: bool }
 //   `between` is the recovery that runs after each rep, including the last one
 //   (unless skipLast is set), e.g. "400 fast, 90 s jog" × 4.
 
-import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.4.0';
+import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.5.0';
 
 export const STEP_TYPES = [
   { id: 'warmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
@@ -21,7 +24,17 @@ export const STEP_TYPES = [
   { id: 'recovery', name: 'Recovery jog', color: '#7f8ea3', intensity: 1 },
   { id: 'cooldown', name: 'Cool-down', color: '#5b8def', intensity: 3 },
 ];
-export const typeInfo = (id) => STEP_TYPES.find((t) => t.id === id) || STEP_TYPES[1];
+// Bike step types. "freeride" has no power target (the trainer simulates a flat road or a slope).
+export const BIKE_STEP_TYPES = [
+  { id: 'bwarmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
+  { id: 'bsteady', name: 'Steady', color: '#4cd07d', intensity: 0 },
+  { id: 'binterval', name: 'Interval', color: '#ef4b5f', intensity: 0 },
+  { id: 'brecovery', name: 'Recovery', color: '#7f8ea3', intensity: 1 },
+  { id: 'freeride', name: 'Free ride', color: '#c560e8', intensity: 0 },
+  { id: 'bcooldown', name: 'Cool-down', color: '#5b8def', intensity: 3 },
+];
+export const typeInfo = (id) => STEP_TYPES.find((t) => t.id === id) || BIKE_STEP_TYPES.find((t) => t.id === id) || STEP_TYPES[1];
+export const sportOf = (w) => w?.sport || 'run';
 
 export function newStep(over = {}) {
   return {
@@ -113,6 +126,58 @@ export function freeRunWorkout() {
   };
 }
 
+// ---- Bike ----
+export function newBikeStep(over = {}) {
+  return {
+    id: uid(), kind: 'step', type: 'bsteady', measure: 'time', value: { min: 300, max: null }, unit: null,
+    power: { unit: 'ftp', from: 70, to: null }, cadence: null, label: '', ...over,
+  };
+}
+const bikeStep = (type, sec, from, to = null, over = {}) =>
+  newBikeStep({ type, value: { min: sec, max: null }, power: { unit: 'ftp', from, to }, ...over });
+
+export function newBikeRepeat(n = 4, work = bikeStep('binterval', 240, 100), rest = bikeStep('brecovery', 180, 50)) {
+  return { id: uid(), kind: 'repeat', count: { min: n, max: null }, children: [work], between: rest };
+}
+export function newBikeWorkout(over = {}) {
+  return {
+    id: uid(), sport: 'bike', name: 'New bike workout', notes: '',
+    blocks: [bikeStep('bwarmup', 600, 45, 75), newBikeRepeat(), bikeStep('bcooldown', 300, 60, 40)],
+    created: Date.now(), updated: Date.now(), ...over,
+  };
+}
+export function exampleBikeWorkouts() {
+  return [
+    newBikeWorkout({
+      name: 'VO2 max 5 × 3 min (example)',
+      blocks: [bikeStep('bwarmup', 600, 45, 75), newBikeRepeat(5, bikeStep('binterval', 180, 115, null, { cadence: 95 }), bikeStep('brecovery', 180, 50)), bikeStep('bcooldown', 480, 60, 40)],
+    }),
+    newBikeWorkout({
+      name: 'Sweet spot 3 × 10 min (example)',
+      blocks: [bikeStep('bwarmup', 600, 45, 75), newBikeRepeat(3, bikeStep('binterval', 600, 90, null, { cadence: 90 }), bikeStep('brecovery', 300, 55)), bikeStep('bcooldown', 300, 60, 40)],
+    }),
+  ];
+}
+export function freeRideWorkout() {
+  return {
+    id: 'free-ride', sport: 'bike', name: 'Free ride', notes: '',
+    blocks: [newBikeStep({ id: 'free', type: 'freeride', measure: 'open', value: { min: 0, max: null } })],
+  };
+}
+// Robo bike: ramp up to the target W/kg, hold it (for a set time, or until skipped/ended), optional cool-down.
+// r = { wkg, warmMin, warmFrom, holdMin (0 = open), coolMin }
+export function roboWorkout(r) {
+  const wkg = (from, to = null) => ({ unit: 'wkg', from, to });
+  const blocks = [];
+  if (r.warmMin > 0) blocks.push(newBikeStep({ id: 'rw', type: 'bwarmup', value: { min: r.warmMin * 60, max: null }, power: wkg(r.warmFrom, r.wkg) }));
+  blocks.push(newBikeStep({
+    id: 'rh', label: 'Hold', power: wkg(r.wkg),
+    ...(r.holdMin > 0 ? { value: { min: r.holdMin * 60, max: null } } : { measure: 'open', value: { min: 0, max: null } }),
+  }));
+  if (r.coolMin > 0) blocks.push(newBikeStep({ id: 'rc', type: 'bcooldown', value: { min: r.coolMin * 60, max: null }, power: wkg(r.wkg * 0.7, r.wkg * 0.4) }));
+  return { id: 'robo', sport: 'bike', name: `Robo bike ${trimNum(r.wkg)} W/kg`, notes: '', blocks };
+}
+
 export const isRange = (v) => v && v.max != null && v.max !== '' && +v.max !== +v.min;
 
 // Increment used for range choices and the Extend button.
@@ -138,10 +203,17 @@ export function collectRanges(blocks, out = []) {
   return out;
 }
 
+const P_UNIT = { ftp: '%', w: ' W', wkg: ' W/kg' };
+export function fmtPower(p) {
+  const ramp = p.to != null && +p.to !== +p.from;
+  return `${trimNum(p.from)}${ramp ? `→${trimNum(p.to)}` : ''}${P_UNIT[p.unit]}`;
+}
+
 export function describeStep(s) {
   const t = typeInfo(s.type);
   const name = s.label || t.name;
-  return `${name} · ${fmtAmount(s.measure, s.value, s.unit)}`;
+  const pw = s.power && s.type !== 'freeride' ? ` @ ${fmtPower(s.power)}` : '';
+  return `${name} · ${fmtAmount(s.measure, s.value, s.unit)}${pw}`;
 }
 
 export function describeNode(n) {
@@ -174,6 +246,7 @@ export function flatten(workout, choices = {}) {
       incline: +s.incline || 0,
       context: ctx.map((c) => `${c.label} ${c.i}/${c.n}`).join(' · '),
       isBetween: !!s.__between,
+      ...(s.power ? { power: s.type === 'freeride' ? null : { ...s.power }, cadence: s.cadence || null } : {}),
     });
   };
   const walk = (nodes, ctx, depth) => {
@@ -218,6 +291,7 @@ export function validateWorkout(w) {
   const errs = [];
   const check = (n) => {
     if (n.kind === 'step') {
+      if (n.power && n.type !== 'freeride' && !(+n.power.from > 0)) errs.push(`${typeInfo(n.type).name}: enter a power target`);
       if (n.measure !== 'open' && !(+n.value.min > 0)) errs.push(`${typeInfo(n.type).name}: enter an amount`);
       if (isRange(n.value) && +n.value.max < +n.value.min) errs.push(`${typeInfo(n.type).name}: range max is below min`);
     } else {
