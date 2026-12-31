@@ -1,10 +1,10 @@
 // Bike screens: robo bike setup, the ride screen, and the ride summary/detail.
 // `ui` is the set of helpers from app.js: { app, view, $, $$, toast, confirmBox, connectDevice, updatePills, stat, ... }
 
-import { esc, fmtTime, fmtDist, distNum, distUnit, fmtDate, trimNum } from './util.js?v=0.5.0';
-import { typeInfo, roboWorkout, flatten } from './workout.js?v=0.5.0';
-import { POWER_ZONES, powerZone, profileSvg, KG_PER_LB, fmtWeight, rideStats } from './bike.js?v=0.5.0';
-import { drawHr, drawRide, zoneOf } from './charts.js?v=0.5.0';
+import { esc, fmtTime, fmtDist, distNum, distUnit, fmtDate, trimNum } from './util.js?v=0.6.0';
+import { typeInfo, roboWorkout, flatten } from './workout.js?v=0.6.0';
+import { POWER_ZONES, powerZone, profileSvg, KG_PER_LB, fmtWeight, rideStats } from './bike.js?v=0.6.0';
+import { drawHr, drawRide, zoneOf } from './charts.js?v=0.6.0';
 
 const OPEN_EST = 900; // seconds an open-ended step takes up on the graph until it runs longer
 
@@ -43,7 +43,7 @@ export const ROBO_DEFAULT = { wkg: 2, warmMin: 10, warmFrom: 1, holdMin: 0, cool
 export async function viewRobo(ui) {
   const { app, view, $, $$ } = ui;
   const s = app.settings;
-  const r = { ...ROBO_DEFAULT, ...((await ui.db.kvGet('robo')) || {}) };
+  const r = { ...ROBO_DEFAULT, ...(s.robo || {}) };
   const rows = [
     ['wkg', 'Hold', 0.1, 0.5, 7, (v) => `${v.toFixed(1)} W/kg`],
     ['holdMin', 'For', 5, 0, 300, (v) => (v ? `${v} min` : 'Until I stop')],
@@ -82,7 +82,8 @@ export async function viewRobo(ui) {
     if (!d) return;
     const [k, , inc, min, max] = rows.find((x) => x[0] === el.dataset.k);
     r[k] = Math.round(Math.min(max, Math.max(min, r[k] + d * inc)) * 10) / 10;
-    ui.db.kvSet('robo', r);
+    s.robo = { ...r };
+    ui.saveSettings(s);
     render();
   }));
   $('#back').onclick = () => (location.hash = '#/workouts');
