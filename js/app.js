@@ -1,30 +1,33 @@
 // PainCave Lab: app shell, router and views.
 
-import { db, loadSettings, saveSettings, DEFAULT_SETTINGS } from './db.js?v=0.5.0';
-import { Treadmill, Trainer, HeartRate, SimTreadmill, SimTrainer, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.5.0';
+import { db, saveSettings, fillSettings } from './db.js?v=0.6.0';
+import { listProfiles, createFirstProfiles, hasLegacyData, addProfile, renameProfile } from './profiles.js?v=0.6.0';
+import { cloud, startCloud, syncNow, signIn, signOut, resetPassword } from './cloud.js?v=0.6.0';
+import { Treadmill, Trainer, HeartRate, SimTreadmill, SimTrainer, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.6.0';
 import {
-  STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, exampleWorkout, freeRunWorkout,
+  STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
-  BIKE_STEP_TYPES, sportOf, newBikeStep, newBikeRepeat, newBikeWorkout, exampleBikeWorkouts, freeRideWorkout,
-} from './workout.js?v=0.5.0';
-import { Engine } from './engine.js?v=0.5.0';
-import { BikeEngine } from './bikeengine.js?v=0.5.0';
-import { toWatts, fromWatts, profileNeeds, profileSvg, rideSummaryText } from './bike.js?v=0.5.0';
-import { profileFields, bindProfile, viewRobo, viewRide, viewRideDetail, rideStatTiles } from './ride.js?v=0.5.0';
-import { unlockAudio, keepAwake } from './audio.js?v=0.5.0';
-import { drawHr, zoneOf } from './charts.js?v=0.5.0';
-import { encodeRun } from './fit.js?v=0.5.0';
+  BIKE_STEP_TYPES, sportOf, newBikeStep, newBikeRepeat, newBikeWorkout, freeRideWorkout,
+} from './workout.js?v=0.6.0';
+import { Engine } from './engine.js?v=0.6.0';
+import { BikeEngine } from './bikeengine.js?v=0.6.0';
+import { toWatts, fromWatts, profileNeeds, profileSvg, rideSummaryText } from './bike.js?v=0.6.0';
+import { profileFields, bindProfile, viewRobo, viewRide, viewRideDetail, rideStatTiles } from './ride.js?v=0.6.0';
+import { unlockAudio, keepAwake } from './audio.js?v=0.6.0';
+import { drawHr, zoneOf } from './charts.js?v=0.6.0';
+import { encodeRun } from './fit.js?v=0.6.0';
 import {
   esc, fmtTime, parseTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev,
   fmtAmount, fmtDate, download, uid, M_PER_MI, APP_VERSION,
-} from './util.js?v=0.5.0';
+} from './util.js?v=0.6.0';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
 const view = $('#view');
 
 const app = {
-  settings: null,
+  settings: null, // the current profile's settings
+  profile: null,
   sim: false,
   tm: null, // treadmill
   bike: null, // trainer
@@ -38,26 +41,173 @@ window.__app = app; // handy for debugging
 
 async function boot() {
   $('.brand').insertAdjacentHTML('beforeend', ` <small class="ver">v${APP_VERSION}</small>`);
-  app.settings = await loadSettings();
-  app.sim = app.settings.sim || new URLSearchParams(location.search).has('sim');
+  window.addEventListener('db-blocked', () => modal('<h2>Close other tabs</h2><p>PainCave Lab is open in another tab with an older version. Close that tab, then reopen the app.</p>'));
+  app.settings = fillSettings();
+  app.sim = !!(await db.kvGet('sim')) || new URLSearchParams(location.search).has('sim');
   makeDevices();
+  navigator.storage?.persist?.().catch(() => {}); // ask the browser not to clear our data
 
-  if (!(await db.kvGet('seeded'))) {
-    await db.put('workouts', exampleWorkout());
-    await db.kvSet('seeded', true);
-  }
-  if (!(await db.kvGet('seededBike'))) {
-    for (const w of exampleBikeWorkouts()) await db.put('workouts', w);
-    await db.kvSet('seededBike', true);
-  }
+  cloud.isPaused = () => !!app.engine && app.engine.state !== 'finished';
+  cloud.onStatus = renderBackup;
+  cloud.onPulled = onPulled;
+  await startCloud();
+  setInterval(renderBackup, 30000);
 
   window.addEventListener('hashchange', route);
   $$('.pill').forEach((b) => b.addEventListener('click', () => connectDevice(b.dataset.dev)));
-  document.body.dataset.sport = app.settings.sport;
-  await route();
+  $('#who').onclick = () => { if (!app.engine) viewWho(); };
 
+  if (!(await listProfiles()).length) return viewWelcome();
+  await enter();
+}
+
+// ---------------- Profiles ----------------
+
+const initial = (p) => esc((p.name.trim()[0] || '?').toUpperCase());
+
+async function useProfile(p) {
+  db.profile = p.id;
+  app.profile = p;
+  app.settings = fillSettings(p.settings);
+  document.body.dataset.sport = app.settings.sport;
+  document.body.classList.remove('locked');
+  renderWho();
+  if (['', '#/workouts'].includes(location.hash)) await route();
+  else location.hash = '#/workouts'; // triggers route()
+}
+
+function renderWho() {
+  const p = app.profile;
+  $('#who').innerHTML = p ? `<i style="background:${p.color}">${initial(p)}</i><span>${esc(p.name)}</span>` : '';
+}
+
+// Records arrived from the online backup.
+async function onPulled() {
+  if (!app.profile) return;
+  const p = (await listProfiles()).find((x) => x.id === app.profile.id);
+  if (!p) return;
+  app.profile = p;
+  Object.assign(app.settings, fillSettings(p.settings));
+  renderWho();
+  const name = location.hash.split('/')[1] || 'workouts';
+  if (!document.body.classList.contains('locked') && !app.engine && $('#modal').hidden && ['workouts', 'history'].includes(name)) await route();
+}
+
+// A full page without the top bar, for choosing a profile.
+function lockedPage(html) {
+  app.cleanup.forEach((f) => f());
+  app.cleanup = [];
+  document.body.classList.add('locked');
+  view.innerHTML = `<div class="page who">${html}</div>`;
+  renderBackup();
+}
+
+async function viewWho() {
+  const all = await listProfiles();
+  if (all.length === 1 && !app.profile) return useProfile(all[0]);
+  lockedPage(`<h1>Who's training?</h1>
+    <div class="people">${all.map((p) => `<button class="person" data-id="${p.id}"><i style="background:${p.color}">${initial(p)}</i><span>${esc(p.name)}</span></button>`).join('')}</div>
+    <p class="muted small" data-backup></p>`);
+  $$('.person').forEach((b) => (b.onclick = async () => useProfile((await listProfiles()).find((p) => p.id === b.dataset.id))));
+}
+
+// First launch, or the first launch since profiles were added.
+async function viewWelcome() {
+  const legacy = await hasLegacyData();
+  lockedPage(`<h1>Who's training here?</h1>
+    <p class="muted">${legacy ? 'Everything you\'ve saved so far, including your workouts, history and FTP, goes into the first profile. The second one starts fresh.' : 'Each person gets their own workouts, history, FTP, weight and heart rate zones.'}</p>
+    <form id="names">
+      <label class="field">${legacy ? 'Whose workouts are already here?' : 'First person'} <input id="n1" maxlength="20" autocomplete="off" placeholder="Name"></label>
+      <label class="field">Second person <input id="n2" maxlength="20" autocomplete="off" placeholder="Name (optional)"></label>
+      <button class="btn" type="submit">Continue</button>
+    </form>
+    ${!legacy && cloud.configured ? `<div class="restore-box"><h2>Used the app before?</h2>
+      <p class="muted small">Sign in to bring back your profiles, workouts and history from the online backup.</p>
+      <button class="btn ghost" id="cloudrestore">Restore from online backup</button></div>` : ''}`);
+  $('#names').onsubmit = async (e) => {
+    e.preventDefault();
+    const names = [$('#n1').value.trim(), $('#n2').value.trim()].filter(Boolean);
+    if (!$('#n1').value.trim()) return toast('Enter a name for the first person');
+    const btn = $('#names button');
+    if (btn.disabled) return;
+    btn.disabled = true;
+    try {
+      if (!(await listProfiles()).length) await createFirstProfiles(names);
+      await enter();
+    } catch (err) { btn.disabled = false; toast('Couldn\'t set up profiles: ' + (err?.message || err)); }
+  };
+  if ($('#cloudrestore')) $('#cloudrestore').onclick = () => signInBox(async () => {
+    if ((await listProfiles()).length) { toast('Everything is back'); return enter(); }
+    toast(cloud.error ? cloud.error.message : 'There\'s no backup for this login yet. Enter your names to start.');
+  });
+}
+
+// Into the app, by way of any workout that was interrupted.
+async function enter() {
   const active = await db.kvGet('activeRun');
-  if (active && !app.engine) offerRecovery(active);
+  if (!active) return viewWho();
+  const all = await listProfiles();
+  await useProfile(all.find((p) => p.id === active.profile) || all[0]);
+  offerRecovery(active);
+}
+
+// ---------------- Online backup ----------------
+
+function ago(ts) {
+  const min = Math.round((Date.now() - ts) / 60000);
+  if (min < 1) return 'just now';
+  if (min < 60) return `${min} minute${min === 1 ? '' : 's'} ago`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h} hour${h === 1 ? '' : 's'} ago`;
+  const d = Math.round(h / 24);
+  return `${d} day${d === 1 ? '' : 's'} ago`;
+}
+
+function backupStatus() {
+  const c = cloud;
+  if (!c.configured) return ['off', 'Online backup isn\'t set up yet'];
+  if (!c.email) return ['warn', 'Not backed up online. Sign in from Settings.'];
+  const n = c.pending === 1 ? '1 change' : `${c.pending} changes`;
+  if (c.error?.kind === 'signin') return ['bad', 'Not backing up. Sign in again from Settings.'];
+  if (c.error?.kind === 'offline') return ['warn', c.pending ? `Offline. ${n} will back up when you're connected.` : `Offline. Backed up ${ago(c.lastBackup)}`];
+  if (c.error) return ['bad', `Backup problem: ${c.error.message}`];
+  if (c.busy) return ['ok', 'Backing up…'];
+  if (c.pending) return ['warn', `${n} waiting to back up`];
+  return c.lastBackup ? ['ok', `Backed up ${ago(c.lastBackup)}`] : ['warn', 'Not backed up yet'];
+}
+function renderBackup() {
+  const [kind, text] = backupStatus();
+  $$('[data-backup]').forEach((el) => { el.dataset.kind = kind; el.textContent = text; });
+  $('#who').dataset.kind = kind;
+}
+
+function signInBox(onDone) {
+  const { el, close } = modal(`<h2>Sign in to the online backup</h2>
+    <p class="muted small">Use the household login you created in Firebase. You both share it, and you only sign in once on this iPad.</p>
+    <form id="signin">
+      <label class="field wide">Email <input id="si-email" type="email" autocomplete="username" autocapitalize="off" value="${esc(cloud.email || '')}"></label>
+      <label class="field wide">Password <input id="si-pw" type="password" autocomplete="current-password"></label>
+      <div class="err" id="si-err"></div>
+      <div class="row end"><button type="button" class="btn ghost" id="si-reset">Forgot password</button><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit" id="si-go">Sign in</button></div>
+    </form>`);
+  const err = $('#si-err', el), go = $('#si-go', el);
+  $('#signin', el).onsubmit = async (e) => {
+    e.preventDefault();
+    if (go.disabled) return;
+    go.disabled = true;
+    go.textContent = 'Signing in…';
+    err.textContent = '';
+    try {
+      await signIn($('#si-email', el).value.trim(), $('#si-pw', el).value);
+      if (el.isConnected) close();
+      await onDone?.();
+    } catch (x) { err.textContent = x.message; go.disabled = false; go.textContent = 'Sign in'; }
+  };
+  $('#si-reset', el).onclick = async () => {
+    const email = $('#si-email', el).value.trim();
+    if (!email) { err.textContent = 'Enter your email first.'; return; }
+    try { await resetPassword(email); err.textContent = 'If that login exists, an email with a reset link is on its way.'; } catch (x) { err.textContent = x.message; }
+  };
 }
 
 const DEVICES = { tm: 'Treadmill', bike: 'Trainer', hr: 'Heart rate' };
@@ -145,6 +295,8 @@ async function copyLog() {
 // ---------------- router ----------------
 
 async function route() {
+  if (!app.profile) return; // still choosing who's training
+  document.body.classList.remove('locked');
   app.cleanup.forEach((f) => f());
   app.cleanup = [];
   const [, name = 'workouts', arg] = location.hash.split('/');
@@ -232,7 +384,7 @@ async function viewWorkouts() {
   const s = app.settings;
   const sport = s.sport;
   const bike = sport === 'bike';
-  const list = (await db.all('workouts')).filter((w) => sportOf(w) === sport).sort((a, b) => (b.updated || 0) - (a.updated || 0));
+  const list = (await db.mine('workouts')).filter((w) => sportOf(w) === sport).sort((a, b) => (b.updated || 0) - (a.updated || 0));
   view.innerHTML = `
     <div class="page">
       <div class="page-head">
@@ -857,7 +1009,10 @@ function showFinish(run) {
       <button class="btn ghost" data-a="fit">Download .fit</button>
       <button class="btn ghost" data-a="details">Details</button>
       <button class="btn" data-a="done">Done</button>
-    </div>`);
+    </div>
+    <p class="muted small" data-backup></p>`);
+  renderBackup();
+  syncNow();
   el.addEventListener('click', (e) => {
     const a = e.target.closest('[data-a]')?.dataset.a;
     if (a === 'fit') downloadFit(run);
@@ -878,11 +1033,11 @@ function downloadFit(run) {
 // ---------------- History ----------------
 
 async function viewHistory() {
-  const runs = (await db.all('runs')).sort((a, b) => b.startedAt - a.startedAt);
+  const runs = (await db.mine('runs')).sort((a, b) => b.startedAt - a.startedAt);
   const s = app.settings;
   view.innerHTML = `
     <div class="page">
-      <div class="page-head"><h1>History</h1></div>
+      <div class="page-head"><h1>History</h1><span class="muted small" data-backup></span></div>
       ${runs.length ? '' : '<p class="muted">Nothing here yet. Finished runs and rides are saved here.</p>'}
       <table class="tbl hist">
         ${runs.length ? `<thead><tr><th>Date</th><th>Workout</th><th>Time</th><th>Distance</th><th>Pace / power</th><th>Avg HR</th><th></th></tr></thead>` : ''}
@@ -895,6 +1050,7 @@ async function viewHistory() {
           </tr>`).join('')}</tbody>
       </table>
     </div>`;
+  renderBackup();
   $$('.hist tbody tr').forEach((tr) => tr.addEventListener('click', (e) => {
     const r = runs.find((x) => x.id === tr.dataset.id);
     if (e.target.closest('[data-fit]')) downloadFit(r);
@@ -977,10 +1133,24 @@ function bindDetail(r, draw) {
 // ---------------- Settings ----------------
 
 async function viewSettings() {
+  const people = await listProfiles();
   const s = app.settings;
   view.innerHTML = `
     <div class="page settings">
       <div class="page-head"><h1>Settings</h1></div>
+      <section>
+        <h2>Profiles</h2>
+        <p class="muted small">Units, cycling, heart rate, cues and paces below are for <b>${esc(app.profile.name)}</b>. Tap the name at the top of the screen to switch.</p>
+        ${people.map((p) => `<label class="field"><span class="row tight"><i class="av" style="background:${p.color}">${initial(p)}</i></span><input class="pname" data-id="${p.id}" maxlength="20" value="${esc(p.name)}"></label>`).join('')}
+        <button class="btn ghost" id="addp">+ Add person</button>
+      </section>
+      <section>
+        <h2>Online backup</h2>
+        <p data-backup></p>
+        ${!cloud.configured ? '' : cloud.email ? `<p class="muted small">Signed in as ${esc(cloud.email)}. Both profiles are copied to your own Firebase database after each workout or change.</p>
+          <div class="row"><button class="btn ghost" id="syncnow">Back up now</button>${cloud.error?.kind === 'signin' ? '<button class="btn" id="signin-again">Sign in again</button>' : ''}<button class="btn ghost" id="signout">Sign out</button></div>`
+        : '<p class="muted small">Copies both profiles to your own Firebase database after each workout or change, so a lost iPad doesn\'t cost you your history.</p><div class="row"><button class="btn" id="signin-first">Sign in</button></div>'}
+      </section>
       <section>
         <h2>Units</h2>
         <div class="seg big" id="units">
@@ -1017,8 +1187,8 @@ async function viewSettings() {
           <input data-pace="${t.id}" value="${fmtTime(s.units === 'metric' ? s.estPace[t.id] / 1.609344 : s.estPace[t.id])}"></label>`).join('')}</div>
       </section>
       <section>
-        <h2>Backup</h2>
-        <p class="muted small">Saves all workouts, run history and settings to one file. Restore merges it into this device.</p>
+        <h2>Backup file</h2>
+        <p class="muted small">Saves both profiles, with all workouts, history and settings, to one file. Restore merges it into this device.</p>
         <div class="row"><button class="btn ghost" id="backup">Download backup</button>
           <label class="btn ghost">Restore from file<input type="file" id="restore" accept=".json,application/json" hidden></label></div>
       </section>
@@ -1038,6 +1208,33 @@ async function viewSettings() {
         <p>PainCave Lab talks to the KICKR RUN and KICKR CORE through Bluetooth FTMS and to any standard heart rate strap. On iPad, open it in the Bluefy browser, since Safari has no Web Bluetooth. Set iPad Auto-Lock to Never during workouts if the screen dims.</p>
       </section>
     </div>`;
+  renderBackup();
+  $$('.pname').forEach((inp) => (inp.onchange = async () => {
+    const name = inp.value.trim();
+    if (!name) return toast('Enter a name');
+    await renameProfile(inp.dataset.id, name);
+    if (inp.dataset.id === app.profile.id) { app.profile.name = name; renderWho(); }
+    toast('Saved');
+  }));
+  $('#addp').onclick = () => {
+    const { el, close } = modal(`<h2>Add person</h2><form><label class="field wide">Name <input id="newname" maxlength="20" autocomplete="off"></label>
+      <div class="row end"><button type="button" class="btn ghost" data-close>Cancel</button><button class="btn" type="submit">Add</button></div></form>`);
+    $('form', el).onsubmit = async (e) => {
+      e.preventDefault();
+      const name = $('#newname', el).value.trim();
+      if (!name) return;
+      close();
+      await addProfile(name);
+      viewSettings();
+    };
+  };
+  for (const id of ['#signin-first', '#signin-again']) if ($(id)) $(id).onclick = () => signInBox(viewSettings);
+  if ($('#syncnow')) $('#syncnow').onclick = async () => { await syncNow(); viewSettings(); };
+  if ($('#signout')) $('#signout').onclick = async () => {
+    if (!(await confirmBox('Sign out? New workouts won\'t be backed up online until you sign in again. Nothing is deleted.', 'Sign out'))) return;
+    await signOut();
+    viewSettings();
+  };
   const persist = async () => { await saveSettings(app.settings); toast('Saved'); };
   bindProfile(ui, () => toast('Saved'));
   $$('#units button').forEach((b) => (b.onclick = async () => { s.units = b.dataset.v; await persist(); viewSettings(); }));
@@ -1065,13 +1262,13 @@ async function viewSettings() {
   }));
   $('#copylog').onclick = () => copyLog();
   $('#sim').onchange = async (e) => {
-    s.sim = e.target.checked;
-    app.sim = s.sim;
-    await persist();
+    app.sim = e.target.checked;
+    await db.kvSet('sim', app.sim);
+    toast('Saved');
     makeDevices();
   };
   $('#backup').onclick = async () => {
-    const data = { app: 'paincave-lab', version: 1, exported: new Date().toISOString(), settings: s, workouts: await db.all('workouts'), runs: await db.all('runs') };
+    const data = { app: 'paincave-lab', version: 2, exported: new Date().toISOString(), profiles: await db.all('profiles'), workouts: await db.all('workouts'), runs: await db.all('runs') };
     download(`paincave-backup-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(data), 'application/json');
   };
   $('#restore').onchange = async (e) => {
@@ -1080,9 +1277,20 @@ async function viewSettings() {
     try {
       const data = JSON.parse(await f.text());
       if (data.app !== 'paincave-lab') throw new Error('Not a PainCave Lab backup');
-      for (const w of data.workouts || []) await db.put('workouts', w);
-      for (const r of data.runs || []) await db.put('runs', r);
-      if (data.settings) { app.settings = { ...structuredClone(DEFAULT_SETTINGS), ...data.settings }; await saveSettings(app.settings); }
+      const known = new Set([...people, ...(data.profiles || [])].map((p) => p.id));
+      // Files from before profiles existed go into the current one, except records that already belong to someone.
+      if (!data.profiles && !(await confirmBox(`This file is from before profiles. Restore it into ${app.profile.name}'s profile?`, 'Restore', false))) return;
+      for (const p of data.profiles || []) await db.put('profiles', p);
+      for (const store of ['workouts', 'runs']) {
+        for (const rec of data[store] || []) {
+          const profile = known.has(rec.profile) ? rec.profile : (await db.get(store, rec.id))?.profile || app.profile.id;
+          await db.put(store, { ...rec, profile });
+        }
+      }
+      if (data.settings) await saveSettings(fillSettings(data.settings));
+      app.profile = await db.get('profiles', app.profile.id);
+      app.settings = fillSettings(app.profile.settings);
+      renderWho();
       toast(`Restored ${data.workouts?.length || 0} workouts and ${data.runs?.length || 0} runs`);
       viewSettings();
     } catch (err) { toast('Restore failed: ' + err.message); }

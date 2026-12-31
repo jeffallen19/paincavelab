@@ -10,9 +10,9 @@
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon.svg">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="css/app.css?v=0.5.0">
+  <link rel="stylesheet" href="css/app.css?v=0.6.0">
 </head>
-<body>
+<body class="locked">
   <header id="topbar">
     <a class="brand" href="#/workouts">PainCave <b>Lab</b></a>
     <nav>
@@ -20,6 +20,7 @@
       <a href="#/history" data-nav="history">History</a>
       <a href="#/settings" data-nav="settings">Settings</a>
     </nav>
+    <button id="who" aria-label="Switch profile"></button>
     <div class="devices">
       <button class="pill" id="pill-tm" data-dev="tm"><span class="dot"></span><span class="lbl">Treadmill</span></button>
       <button class="pill" id="pill-bike" data-dev="bike"><span class="dot"></span><span class="lbl">Trainer</span></button>
@@ -29,6 +30,6 @@
   <main id="view"></main>
   <div id="toast" hidden></div>
   <div id="modal" hidden></div>
-  <script type="module" src="js/app.js?v=0.5.0"></script>
+  <script type="module" src="js/app.js?v=0.6.0"></script>
 </body>
 </html>

@@ -2,7 +2,21 @@
 
 A workout app for the **Wahoo KICKR RUN** treadmill, the **Wahoo KICKR CORE** bike trainer and a Bluetooth heart rate
 strap, built to run on an iPad.
-It's a static web page with no server and no account. Everything is stored on the iPad.
+It's a static web page. Everything is stored on the iPad, with an optional automatic copy in your own Firebase project.
+
+## Profiles
+
+Each person has their own workouts, history, FTP, weight, heart rate zones and other settings. Tap your name when the
+app opens, or tap the name in the top bar to switch. Data from before profiles existed moves into the first profile.
+
+## Online backup
+
+After each workout or change the app uploads a copy to Firestore. Offline changes wait and upload later. On a new or
+wiped iPad, choose **Restore from online backup** on the first screen and sign in. Only an explicit delete in the app
+removes anything online; data that goes missing on the iPad never does.
+
+Setup: create a Firebase project with Email/Password sign-in and one household user, turn off sign-ups, create a
+Firestore database, publish `firestore.rules`, and put the web app's `apiKey` and `projectId` in `js/cloudconfig.js`.
 
 ## Bike
 
@@ -37,7 +51,7 @@ Set your FTP and weight in Settings or on the start screen. The app controls the
   crash or reload can resume the workout.
 - **History** with a summary, heart rate and speed chart, averages by effort, and a table of every interval.
 - **.fit export** (one lap per step, treadmill run) for uploading to Strava or Garmin Connect.
-- **Backup / restore** of workouts, history and settings to a single JSON file.
+- **Backup / restore** of all profiles, workouts, history and settings to a single JSON file.
 - Imperial units by default (metric in Settings). Custom heart rate zones in Settings.
 
 ## Using it on the iPad
@@ -72,9 +86,13 @@ To run locally: `python3 -m http.server` in this folder and open http://localhos
 | `js/ble.js` | FTMS treadmill, trainer + heart rate strap over Web Bluetooth, and simulators |
 | `js/fit.js` | FIT file encoder |
 | `js/charts.js` | Heart rate graph |
-| `js/db.js` | IndexedDB storage and default settings |
+| `js/db.js` | IndexedDB storage, default settings, and the outbox of changes to back up |
+| `js/profiles.js` | Creating profiles and moving older data into the first one |
+| `js/cloud.js` | Online backup: sign-in, upload, download |
+| `js/cloudconfig.js` | Which Firebase project to use |
+| `firestore.rules` | Firestore access rules (publish them in the Firebase console) |
 
 ## Releasing a change
 
-Run `./bump-version.sh 0.6.0` (with the next number) before merging. It stamps the version on every script and
+Run `./bump-version.sh 0.7.0` (with the next number) before merging. It stamps the version on every script and
 stylesheet URL so Bluefy loads the new files instead of cached ones. The version shows next to the logo.

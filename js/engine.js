@@ -2,10 +2,10 @@
 // (bikeengine.js overrides the "sport hooks" below for the trainer)
 // and snapshots itself to IndexedDB every few seconds so a crash or reload can resume.
 
-import { db } from './db.js?v=0.5.0';
-import { uid, toMeters } from './util.js?v=0.5.0';
-import { stepIncrement } from './workout.js?v=0.5.0';
-import { beep, speak } from './audio.js?v=0.5.0';
+import { db } from './db.js?v=0.6.0';
+import { uid, toMeters } from './util.js?v=0.6.0';
+import { stepIncrement } from './workout.js?v=0.6.0';
+import { beep, speak } from './audio.js?v=0.6.0';
 
 const SNAPSHOT_EVERY = 5; // seconds of workout time
 
@@ -14,6 +14,7 @@ export class Engine {
     this.tm = tm;
     this.hrm = hr;
     this.settings = settings;
+    this.profileId = snapshot?.profile || db.profile; // who this workout belongs to
     this.listeners = new Set();
     this.timer = null;
     if (snapshot) {
@@ -304,6 +305,7 @@ export class Engine {
     const hrs = this.samples.map((s) => s.hr).filter(Boolean);
     return {
       id: this.runId,
+      profile: this.profileId,
       workoutId: this.workout.id,
       name: this.workout.name,
       startedAt: this.startedAt,
@@ -339,6 +341,6 @@ export class Engine {
       'samples', 'laps', 'pauses', 'startedAt', 'lastSampleSec', 'lastSnapshot', ...this.stateKeys()];
     const state = {};
     for (const k of keys) state[k] = this[k];
-    db.kvSet('activeRun', { sport: this.sport, state, steps: this.steps, workout: this.workout, savedAt: Date.now() }).catch((e) => console.warn(e));
+    db.kvSet('activeRun', { sport: this.sport, profile: this.profileId, state, steps: this.steps, workout: this.workout, savedAt: Date.now() }).catch((e) => console.warn(e));
   }
 }
