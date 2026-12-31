@@ -1,9 +1,26 @@
 # PainCave Lab
 
-A treadmill workout app for the **Wahoo KICKR RUN** and a Bluetooth heart rate strap, built to run on an iPad.
+A workout app for the **Wahoo KICKR RUN** treadmill, the **Wahoo KICKR CORE** bike trainer and a Bluetooth heart rate
+strap, built to run on an iPad.
 It's a static web page with no server and no account. Everything is stored on the iPad.
 
-## What it does
+## Bike
+
+Switch between **Run** and **Bike** at the top of the Workouts page.
+
+- **Workouts** with steps by time (or open), each at a power in **% of FTP, watts or W/kg**, as a steady block or a ramp,
+  with an optional cadence reminder. Repeats and ranges work as they do for runs.
+- **ERG control.** The trainer holds each step's power at any cadence. − / + changes the intensity of the whole workout,
+  and **ERG off** switches to a road feel with an adjustable slope. ERG lets go when you stop pedalling or pause.
+- **Robo bike.** A warm-up ramp, then the trainer holds a W/kg for a set time or until you stop. − / + moves it 0.1 W/kg.
+- **Free ride** with an adjustable slope.
+- **Ride screen, history and .fit export** with power, W/kg, cadence, heart rate, normalized power and TSS. Distance is
+  estimated from power on a flat road, because wheel speed depends on your gear in ERG mode.
+
+Set your FTP and weight in Settings or on the start screen. The app controls the KICKR CORE through Bluetooth FTMS
+(firmware 1.1.1 or later) and falls back to Wahoo's own control commands on older firmware.
+
+## Treadmill
 
 - **Workout builder.** Warm-up, intervals and cool-down, each step by **time or distance** (mi, km or m), with its own
   **incline** and effort (Warm-up, Easy, Steady, Tempo, Fast, Stride, Recovery jog, Cool-down).
@@ -49,12 +66,15 @@ To run locally: `python3 -m http.server` in this folder and open http://localhos
 | `js/app.js` | Router and all screens (workouts, builder, start, run, history, settings) |
 | `js/workout.js` | Workout model, flattening repeats/ranges into steps, estimates |
 | `js/engine.js` | Runs a workout: step changes, incline, 1 Hz samples, laps, crash snapshots |
-| `js/ble.js` | FTMS treadmill + heart rate strap over Web Bluetooth, and simulators |
+| `js/bikeengine.js` | The bike version of the engine: power targets, ERG release, slope |
+| `js/bike.js` | Power zones, unit conversion, estimated speed, normalized power and TSS |
+| `js/ride.js` | Bike screens: robo bike, ride screen, ride detail |
+| `js/ble.js` | FTMS treadmill, trainer + heart rate strap over Web Bluetooth, and simulators |
 | `js/fit.js` | FIT file encoder |
 | `js/charts.js` | Heart rate graph |
 | `js/db.js` | IndexedDB storage and default settings |
 
 ## Releasing a change
 
-Run `./bump-version.sh 0.4.0` (with the next number) before merging. It stamps the version on every script and
+Run `./bump-version.sh 0.6.0` (with the next number) before merging. It stamps the version on every script and
 stylesheet URL so Bluefy loads the new files instead of cached ones. The version shows next to the logo.

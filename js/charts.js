@@ -1,7 +1,8 @@
 // Canvas charts: heart rate over the workout, colored by zone, with optional pace/speed line.
 
-import { fmtTime } from './util.js?v=0.4.0';
-import { typeInfo } from './workout.js?v=0.4.0';
+import { fmtTime } from './util.js?v=0.5.0';
+import { typeInfo } from './workout.js?v=0.5.0';
+import { powerZone } from './bike.js?v=0.5.0';
 
 export function zoneOf(hr, zones) {
   if (!hr) return -1;
@@ -106,6 +107,70 @@ export function drawHr(canvas, opts) {
     prev = s;
   }
   // "now" marker
+  if (opts.now != null) {
+    ctx.strokeStyle = '#ffffffaa';
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath(); ctx.moveTo(x(opts.now), padT); ctx.lineTo(x(opts.now), padT + ph); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+// Ride graph: planned power as blocks (colored by zone, ramps slope), ridden power as a line.
+// opts: { samples, segments: [{t0,t1,w0,w1,done}], xMax, ftp, now? }
+export function drawRide(canvas, opts) {
+  const { ctx, w, h } = setup(canvas);
+  const { samples, segments, ftp } = opts;
+  const xMax = Math.max(60, opts.xMax);
+  const padL = 40, padR = 10, padT = 8, padB = 20;
+  const pw = w - padL - padR, ph = h - padT - padB;
+  let top = (ftp || 150) * 1.1;
+  for (const s of segments) top = Math.max(top, (s.w0 || 0) * 1.1, (s.w1 || 0) * 1.1);
+  for (const s of samples) if (s.w > top) top = s.w;
+  const x = (t) => padL + (Math.min(t, xMax) / xMax) * pw;
+  const y = (v) => padT + ph - (v / top) * ph;
+
+  for (const s of segments) {
+    const free = s.w0 == null;
+    const a = free ? top * 0.12 : s.w0, b = free ? a : s.w1;
+    ctx.globalAlpha = s.done ? 0.35 : 0.6;
+    ctx.fillStyle = free ? '#c560e8' : powerZone((a + b) / 2, ftp).color;
+    ctx.beginPath();
+    const x0 = x(s.t0), x1 = Math.max(x0 + 1, x(s.t1) - 1.5);
+    ctx.moveTo(x0, padT + ph); ctx.lineTo(x0, y(a)); ctx.lineTo(x1, y(b)); ctx.lineTo(x1, padT + ph);
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  ctx.font = '11px -apple-system, system-ui, sans-serif';
+  if (ftp) {
+    ctx.strokeStyle = '#ffffff55';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([4, 5]);
+    ctx.beginPath(); ctx.moveTo(padL, y(ftp)); ctx.lineTo(padL + pw, y(ftp)); ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = '#9aa7b8';
+    ctx.textAlign = 'right';
+    ctx.fillText('FTP', padL - 6, y(ftp) + 4);
+  }
+  ctx.fillStyle = '#7d8a9c';
+  ctx.textAlign = 'center';
+  const stepT = [60, 300, 600, 900, 1800, 3600].find((s) => xMax / s <= 8) || 3600;
+  for (let t = stepT; t < xMax; t += stepT) ctx.fillText(fmtTime(t), x(t), h - 5);
+
+  // Ridden power: average over about a pixel, at least 3 s, so long rides stay readable.
+  const n = Math.max(3, Math.round(xMax / pw));
+  ctx.strokeStyle = '#fff';
+  ctx.lineWidth = 1.8;
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  let pen = false;
+  for (let i = 0; i < samples.length; i += n) {
+    const g = samples.slice(i, i + n).map((s) => s.w).filter((v) => v != null);
+    if (!g.length) { pen = false; continue; }
+    const v = g.reduce((a, b) => a + b, 0) / g.length, px = x(samples[Math.min(samples.length - 1, i + (n >> 1))].t);
+    if (pen) ctx.lineTo(px, y(v)); else ctx.moveTo(px, y(v));
+    pen = true;
+  }
+  ctx.stroke();
   if (opts.now != null) {
     ctx.strokeStyle = '#ffffffaa';
     ctx.setLineDash([3, 4]);

@@ -1,7 +1,8 @@
 // Minimal FIT activity encoder: file_id, events, 1 Hz records, one lap per workout step, session, activity.
-// Upload the result to Strava or Garmin Connect as a treadmill run.
+// Upload the result to Strava or Garmin Connect as a treadmill run or an indoor ride.
 
-import { typeInfo } from './workout.js?v=0.4.0';
+import { typeInfo } from './workout.js?v=0.5.0';
+import { rideStats } from './bike.js?v=0.5.0';
 
 const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in unix seconds
 const fitTime = (ms) => Math.round(ms / 1000) - FIT_EPOCH;
@@ -32,19 +33,22 @@ const MSG = {
     ['serial_number', 3, 'uint32z'], ['time_created', 4, 'uint32']] },
   event: { num: 21, fields: [['timestamp', 253, 'uint32'], ['event', 0, 'enum'], ['event_type', 1, 'enum']] },
   record: { num: 20, fields: [['timestamp', 253, 'uint32'], ['distance', 5, 'uint32'], ['speed', 6, 'uint16'],
-    ['heart_rate', 3, 'uint8'], ['altitude', 2, 'uint16'], ['grade', 9, 'sint16']] },
+    ['heart_rate', 3, 'uint8'], ['altitude', 2, 'uint16'], ['grade', 9, 'sint16'], ['cadence', 4, 'uint8'], ['power', 7, 'uint16']] },
   lap: { num: 19, fields: [['timestamp', 253, 'uint32'], ['message_index', 254, 'uint16'], ['event', 0, 'enum'],
     ['event_type', 1, 'enum'], ['start_time', 2, 'uint32'], ['total_elapsed_time', 7, 'uint32'],
     ['total_timer_time', 8, 'uint32'], ['total_distance', 9, 'uint32'], ['avg_speed', 13, 'uint16'],
     ['max_speed', 14, 'uint16'], ['avg_heart_rate', 15, 'uint8'], ['max_heart_rate', 16, 'uint8'],
     ['total_ascent', 21, 'uint16'], ['intensity', 23, 'enum'], ['lap_trigger', 24, 'enum'], ['sport', 25, 'enum'],
-    ['sub_sport', 39, 'enum']] },
+    ['sub_sport', 39, 'enum'], ['avg_cadence', 17, 'uint8'], ['avg_power', 19, 'uint16'], ['max_power', 20, 'uint16'],
+    ['normalized_power', 33, 'uint16'], ['total_work', 41, 'uint32']] },
   session: { num: 18, fields: [['timestamp', 253, 'uint32'], ['message_index', 254, 'uint16'], ['event', 0, 'enum'],
     ['event_type', 1, 'enum'], ['start_time', 2, 'uint32'], ['sport', 5, 'enum'], ['sub_sport', 6, 'enum'],
     ['total_elapsed_time', 7, 'uint32'], ['total_timer_time', 8, 'uint32'], ['total_distance', 9, 'uint32'],
     ['avg_speed', 14, 'uint16'], ['max_speed', 15, 'uint16'], ['avg_heart_rate', 16, 'uint8'],
     ['max_heart_rate', 17, 'uint8'], ['total_ascent', 22, 'uint16'], ['first_lap_index', 25, 'uint16'],
-    ['num_laps', 26, 'uint16'], ['trigger', 28, 'enum']] },
+    ['num_laps', 26, 'uint16'], ['trigger', 28, 'enum'], ['avg_cadence', 18, 'uint8'], ['avg_power', 20, 'uint16'],
+    ['max_power', 21, 'uint16'], ['normalized_power', 34, 'uint16'], ['training_stress_score', 35, 'uint16'],
+    ['intensity_factor', 36, 'uint16'], ['threshold_power', 45, 'uint16'], ['total_work', 48, 'uint32']] },
   activity: { num: 34, fields: [['timestamp', 253, 'uint32'], ['total_timer_time', 0, 'uint32'],
     ['num_sessions', 1, 'uint16'], ['type', 2, 'enum'], ['event', 3, 'enum'], ['event_type', 4, 'enum'],
     ['local_timestamp', 5, 'uint32']] },
@@ -95,7 +99,14 @@ class Writer {
   }
 }
 
-const SPORT_RUNNING = 1, SUB_TREADMILL = 1;
+// [sport, sub_sport]
+const SPORTS = { run: [1, 1], bike: [2, 6] }; // running/treadmill, cycling/indoor_cycling
+
+function powerFields(run, samples) {
+  if (run.sport !== 'bike') return {};
+  const st = rideStats(samples, run.ftp);
+  return { avg_cadence: st.avgCad, avg_power: st.avgPower, max_power: st.maxPower, normalized_power: st.np, total_work: st.kj * 1000 };
+}
 
 function statsFor(samples) {
   const v = samples.map((s) => s.v).filter((x) => x != null);
@@ -109,6 +120,7 @@ function statsFor(samples) {
 
 export function encodeRun(run) {
   const w = new Writer();
+  const [sport, sub_sport] = SPORTS[run.sport || 'run'];
   const start = run.startedAt;
   const end = run.endedAt;
   const s0 = run.samples;
@@ -135,6 +147,8 @@ export function encodeRun(run) {
       heart_rate: s.hr || null,
       altitude: s.alt != null ? Math.round((s.alt + 500) * 5) : null,
       grade: s.inc != null ? Math.round(s.inc * 100) : null,
+      cadence: s.cad,
+      power: s.w,
     });
   }
 
@@ -157,7 +171,7 @@ export function encodeRun(run) {
       total_ascent: Math.round(climb),
       intensity: typeInfo(lap.type).intensity,
       lap_trigger: lap.skipped ? 0 : (lap.measure === 'distance' ? 2 : 1), // manual / distance / time
-      sport: SPORT_RUNNING, sub_sport: SUB_TREADMILL,
+      sport, sub_sport, ...powerFields(run, ls),
     });
   });
 
@@ -165,7 +179,10 @@ export function encodeRun(run) {
   const st = statsFor(s0);
   w.write('session', {
     timestamp: fitTime(end), message_index: 0, event: 8, event_type: 1, start_time: fitTime(start),
-    sport: SPORT_RUNNING, sub_sport: SUB_TREADMILL,
+    sport, sub_sport, ...powerFields(run, s0),
+    training_stress_score: run.tss != null ? run.tss * 10 : null,
+    intensity_factor: run.IF ? Math.round(run.IF * 1000) : null,
+    threshold_power: run.sport === 'bike' ? run.ftp : null,
     total_elapsed_time: Math.round(((end - start) / 1000) * 1000),
     total_timer_time: Math.round(run.activeSec * 1000),
     total_distance: Math.round(run.distance * 100),

@@ -58,6 +58,8 @@ export const DEFAULT_SETTINGS = {
   voice: true,
   beeps: true,
   weightKg: null,
+  ftp: null, // watts
+  sport: 'run', // which side of the app is showing: 'run' | 'bike'
   // Rough paces (sec per mile) used only to estimate how long distance steps take, for the timeline.
   estPace: { warmup: 600, easy: 570, recovery: 660, steady: 480, tempo: 450, fast: 390, stride: 360, cooldown: 600 },
 };

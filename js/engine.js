@@ -1,10 +1,11 @@
 // Workout engine: advances through flattened steps, sets incline, records 1 Hz samples,
+// (bikeengine.js overrides the "sport hooks" below for the trainer)
 // and snapshots itself to IndexedDB every few seconds so a crash or reload can resume.
 
-import { db } from './db.js?v=0.4.0';
-import { uid, toMeters } from './util.js?v=0.4.0';
-import { stepIncrement } from './workout.js?v=0.4.0';
-import { beep, speak } from './audio.js?v=0.4.0';
+import { db } from './db.js?v=0.5.0';
+import { uid, toMeters } from './util.js?v=0.5.0';
+import { stepIncrement } from './workout.js?v=0.5.0';
+import { beep, speak } from './audio.js?v=0.5.0';
 
 const SNAPSHOT_EVERY = 5; // seconds of workout time
 
@@ -96,6 +97,7 @@ export class Engine {
     if (this.state !== 'running') return;
     this.state = 'paused';
     this.pauses.push({ start: Date.now(), end: null });
+    this.onPause();
     this.snapshot();
     this.emit('state');
   }
@@ -108,14 +110,14 @@ export class Engine {
     if (!this.timer) this.loop();
     this.lastTick = performance.now();
     this.lastMachineDist = this.tm.data?.distance ?? null;
-    this.applyIncline();
+    this.applyTarget();
     this.emit('state');
   }
 
   // Called when restoring after a crash/reload.
   resumeFromSnapshot() {
     this.loop();
-    this.applyIncline();
+    this.applyTarget();
     this.emit('state');
   }
 
@@ -135,13 +137,8 @@ export class Engine {
 
   nudgeIncline(delta) {
     this.inclineAdj = Math.round((this.inclineAdj + delta) * 10) / 10;
-    this.applyIncline();
+    this.applyTarget();
     this.emit('incline');
-  }
-
-  applyIncline() {
-    if (!this.step) return;
-    this.tm.setIncline(this.currentIncline).catch((e) => console.warn('incline', e));
   }
 
   beginStep(first = false) {
@@ -152,7 +149,7 @@ export class Engine {
     this.extra = 0;
     this.inclineAdj = 0;
     this.lastBeep = null;
-    this.applyIncline();
+    this.applyTarget();
     if (this.settings.voice) speak(this.announce(s));
     if (!first && this.settings.beeps) beep(1320, 0.35);
     this.emit('step');
@@ -168,16 +165,20 @@ export class Engine {
       const u = { mi: 'miles', km: 'kilometers', m: 'meters' }[s.unit] || '';
       amt = `${+(+s.displayAmount).toFixed(2)} ${s.displayAmount === 1 && s.unit === 'mi' ? 'mile' : u}`;
     }
-    return `${s.name}. ${amt}. Incline ${s.incline} percent.`;
+    return `${s.name}. ${amt}. ${this.announceTarget(s)}`;
   }
 
-  endStep(skipped = false) {
+  pushLap(skipped) {
     const s = this.step;
     this.laps.push({
       idx: s.idx, name: s.name, type: s.type, context: s.context, measure: s.measure,
       target: this.target, startT: this.stepStartT, endT: this.t, startD: this.stepStartD, endD: this.dist,
-      startTs: this.stepStartTs, endTs: this.clock(), incline: this.currentIncline, skipped,
+      startTs: this.stepStartTs, endTs: this.clock(), skipped, ...this.lapExtra(),
     });
+  }
+
+  endStep(skipped = false) {
+    this.pushLap(skipped);
     if (this.stepIdx >= this.steps.length - 1) { this.finish(); return; }
     this.stepIdx++;
     this.beginStep();
@@ -190,30 +191,19 @@ export class Engine {
     const dt = Math.min(5 * rate, ((now - this.lastTick) / 1000) * rate);
     this.lastTick = now;
     const d = this.tm.data || {};
-    // Distance: prefer the treadmill's own odometer; fall back to integrating belt speed.
-    let dd = 0;
-    if (d.distance != null) {
-      if (this.lastMachineDist != null && d.distance >= this.lastMachineDist && d.distance - this.lastMachineDist < 100 * rate) {
-        dd = d.distance - this.lastMachineDist;
-      }
-      this.lastMachineDist = d.distance;
-    } else if (d.speed) {
-      dd = d.speed * dt;
-    }
+    const dd = this.distanceDelta(d, dt, rate);
     if (this.state !== 'running') { this.emit('tick'); return; }
 
     this.t += dt;
     this.dist += dd;
-    const inc = d.incline ?? this.currentIncline;
-    if (inc > 0) this.climb += (dd * inc) / 100;
+    this.onRunningTick(d, dt, dd);
 
     const hr = this.heartRate();
     while (this.lastSampleSec < Math.floor(this.t)) {
       this.lastSampleSec++;
       this.samples.push({
         t: this.lastSampleSec, ts: this.clock(), d: Math.round(this.dist * 10) / 10,
-        v: d.speed != null ? Math.round(d.speed * 1000) / 1000 : null,
-        inc: d.incline ?? null, hr, s: this.stepIdx, alt: Math.round(this.climb * 10) / 10,
+        hr, s: this.stepIdx, ...this.sampleExtra(d),
       });
     }
 
@@ -223,6 +213,44 @@ export class Engine {
     if (this.t - this.lastSnapshot >= SNAPSHOT_EVERY) this.snapshot();
     this.emit('tick');
   }
+
+  // ----- Sport hooks (treadmill versions) -----
+  get sport() { return 'run'; }
+
+  // Distance: prefer the treadmill's own odometer; fall back to integrating belt speed.
+  distanceDelta(d, dt, rate) {
+    let dd = 0;
+    if (d.distance != null) {
+      if (this.lastMachineDist != null && d.distance >= this.lastMachineDist && d.distance - this.lastMachineDist < 100 * rate) {
+        dd = d.distance - this.lastMachineDist;
+      }
+      this.lastMachineDist = d.distance;
+    } else if (d.speed) {
+      dd = d.speed * dt;
+    }
+    return dd;
+  }
+  onRunningTick(d, dt, dd) {
+    const inc = d.incline ?? this.currentIncline;
+    if (inc > 0) this.climb += (dd * inc) / 100;
+  }
+  sampleExtra(d) {
+    return {
+      v: d.speed != null ? Math.round(d.speed * 1000) / 1000 : null,
+      inc: d.incline ?? null, alt: Math.round(this.climb * 10) / 10,
+    };
+  }
+  lapExtra() { return { incline: this.currentIncline }; }
+  runExtra() { return {}; }
+  stateKeys() { return []; }
+  announceTarget(s) { return `Incline ${s.incline} percent.`; }
+  // Send the current step's target to the machine.
+  applyTarget() {
+    if (!this.step) return;
+    this.tm.setIncline(this.currentIncline).catch((e) => console.warn('incline', e));
+  }
+  onPause() {}
+  release() { this.tm.setIncline(0).catch(() => {}); }
 
   heartRate() {
     const fresh = (ts) => ts && performance.now() - ts < 5000;
@@ -258,7 +286,7 @@ export class Engine {
     if (p && !p.end) p.end = Date.now();
     this.state = 'finished';
     this.endedAt = this.clock();
-    this.tm.setIncline(0).catch(() => {});
+    this.release();
     if (this.settings.voice) speak('Workout complete. Nice work.');
     this.emit('state');
   }
@@ -267,11 +295,7 @@ export class Engine {
   stop() {
     if (this.state === 'finished') return;
     if (this.step && (this.t - this.stepStartT > 1 || this.dist - this.stepStartD > 5)) {
-      this.laps.push({
-        idx: this.step.idx, name: this.step.name, type: this.step.type, context: this.step.context, measure: this.step.measure,
-        target: this.target, startT: this.stepStartT, endT: this.t, startD: this.stepStartD, endD: this.dist,
-        startTs: this.stepStartTs, endTs: this.clock(), incline: this.currentIncline, skipped: true,
-      });
+      this.pushLap(true);
     }
     this.finish();
   }
@@ -294,6 +318,8 @@ export class Engine {
       pauses: this.pauses,
       steps: this.steps,
       sim: this.tm.name.startsWith('Simulated'),
+      sport: this.sport,
+      ...this.runExtra(),
     };
   }
 
@@ -310,9 +336,9 @@ export class Engine {
     this.lastSnapshot = this.t;
     if (this.state === 'finished' || this.state === 'ready') return;
     const keys = ['runId', 't', 'dist', 'climb', 'stepIdx', 'stepStartT', 'stepStartD', 'stepStartTs', 'extra', 'inclineAdj',
-      'samples', 'laps', 'pauses', 'startedAt', 'lastSampleSec', 'lastSnapshot'];
+      'samples', 'laps', 'pauses', 'startedAt', 'lastSampleSec', 'lastSnapshot', ...this.stateKeys()];
     const state = {};
     for (const k of keys) state[k] = this[k];
-    db.kvSet('activeRun', { state, steps: this.steps, workout: this.workout, savedAt: Date.now() }).catch((e) => console.warn(e));
+    db.kvSet('activeRun', { sport: this.sport, state, steps: this.steps, workout: this.workout, savedAt: Date.now() }).catch((e) => console.warn(e));
   }
 }
