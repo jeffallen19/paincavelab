@@ -259,3 +259,8 @@ body.locked #topbar { display: none; }
 [data-backup][data-kind="ok"]::before { content: '✓ '; color: var(--ok); }
 [data-backup][data-kind="warn"] { color: var(--warn); }
 [data-backup][data-kind="bad"] { color: #ff8a8a; }
+@media (max-width: 960px) {
+  #topbar { flex-wrap: wrap; gap: 8px 14px; }
+  #who { margin-left: auto; }
+  .devices { width: 100%; margin-left: 0; }
+}
