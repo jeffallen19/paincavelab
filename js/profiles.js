@@ -1,8 +1,8 @@
 // Profiles: one per person, each with their own settings, workouts and history.
 
-import { db, tx, SYNCED, outboxKey, fillSettings } from './db.js?v=0.6.0';
-import { exampleWorkout, exampleBikeWorkouts } from './workout.js?v=0.6.0';
-import { uid } from './util.js?v=0.6.0';
+import { db, tx, SYNCED, outboxKey, fillSettings } from './db.js?v=0.7.0';
+import { exampleWorkout, exampleBikeWorkouts } from './workout.js?v=0.7.0';
+import { uid } from './util.js?v=0.7.0';
 
 const COLORS = ['#3fa7f5', '#ef4b5f', '#4cd07d', '#f5b83f', '#b48cf2', '#5fd6d0'];
 

@@ -1,8 +1,8 @@
 // Minimal FIT activity encoder: file_id, events, 1 Hz records, one lap per workout step, session, activity.
 // Upload the result to Strava or Garmin Connect as a treadmill run or an indoor ride.
 
-import { typeInfo } from './workout.js?v=0.6.0';
-import { rideStats } from './bike.js?v=0.6.0';
+import { typeInfo } from './workout.js?v=0.7.0';
+import { rideStats } from './bike.js?v=0.7.0';
 
 const FIT_EPOCH = 631065600; // 1989-12-31T00:00:00Z in unix seconds
 const fitTime = (ms) => Math.round(ms / 1000) - FIT_EPOCH;
@@ -158,7 +158,7 @@ export function encodeRun(run) {
     const st = statsFor(ls);
     const timer = lap.endT - lap.startT;
     const dist = lap.endD - lap.startD;
-    const climb = ls.length > 1 ? Math.max(0, ls[ls.length - 1].alt - (s0[Math.max(0, ls[0].t - 1)]?.alt ?? 0)) : 0;
+    const climb = lap.climb != null ? lap.climb : ls.length > 1 ? Math.max(0, ls[ls.length - 1].alt - (s0[Math.max(0, ls[0].t - 1)]?.alt ?? 0)) : 0;
     w.write('lap', {
       timestamp: fitTime(lap.endTs), message_index: i, event: 9, event_type: 1,
       start_time: fitTime(lap.startTs),
