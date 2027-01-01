@@ -12,7 +12,7 @@
 //   `between` is the recovery that runs after each rep, including the last one
 //   (unless skipLast is set), e.g. "400 fast, 90 s jog" × 4.
 
-import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.7.1';
+import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.7.2';
 
 export const STEP_TYPES = [
   { id: 'warmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
