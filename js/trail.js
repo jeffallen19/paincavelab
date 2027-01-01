@@ -5,9 +5,9 @@
 //     elev  smoothed elevation in meters, one value every `gap` meters
 //     time  moving seconds to reach each of those points, or null if the file had no times
 
-import { Engine } from './engine.js?v=0.7.1';
-import { newStep } from './workout.js?v=0.7.1';
-import { uid, M_PER_MI, M_PER_KM, clamp } from './util.js?v=0.7.1';
+import { Engine } from './engine.js?v=0.7.2';
+import { newStep } from './workout.js?v=0.7.2';
+import { uid, M_PER_MI, M_PER_KM, clamp } from './util.js?v=0.7.2';
 
 const GAP = 10; // meters between profile points
 const STANDING = 0.4; // m/s; slower than this on the trail counts as a stop
@@ -121,19 +121,43 @@ export function trailStats(trail, { from = 0, to = trail.distance, scale = 1, ra
   return { gain, loss, deckGain, steepest, sec };
 }
 
-export const GROUND = {
-  up: { name: 'Climb', color: '#ef4b5f' },
-  flat: { name: 'Flat', color: '#e2c044' },
-  down: { name: 'Downhill', color: '#8a97a8' },
-};
-export const groundOf = (grade) => (grade >= 1.5 ? 'up' : grade <= -1.5 ? 'down' : 'flat');
+// Steepness bands, each from `min` % up. All downhills share one. Neighbouring colors were checked to stay apart with
+// color-blind vision on the dark background.
+export const BANDS = [
+  { min: -Infinity, kind: 'down', label: 'Downhill', color: '#6b7684' },
+  { min: -1.5, kind: 'flat', label: 'Flat', color: '#3bb57c' },
+  { min: 1.5, kind: 'up', label: 'Up to 4%', color: '#f5d657' },
+  { min: 4, kind: 'up', label: '4–8%', color: '#f0903a' },
+  { min: 8, kind: 'up', label: '8–12%', color: '#e0364f' },
+  { min: 12, kind: 'up', label: '12%+', color: '#9a50e0' },
+];
+export const KINDS = { up: 'Climb', flat: 'Flat', down: 'Downhill' };
+const bandOf = (grade) => [...BANDS].reverse().find((b) => grade >= b.min);
+const slopeAt = (trail, d) => gradeBetween(trail, d - 5, d + 15);
+
+// The color for a whole hill, by its average slope.
+export function hillColor(trail, h) {
+  const b = bandOf(gradeBetween(trail, h.from, h.to));
+  return (b.kind === h.kind ? b : BANDS.find((x) => x.kind === h.kind)).color;
+}
+
+// Stretches that share a steepness band, for the chart: [{ color, from, to }]
+export function bands(trail) {
+  const out = [];
+  for (let d = 0; d < trail.distance; d += trail.gap) {
+    const { color } = bandOf(slopeAt(trail, d)), last = out[out.length - 1];
+    if (last?.color === color) last.to = d + trail.gap;
+    else out.push({ color, from: d, to: d + trail.gap });
+  }
+  return out;
+}
 
 // Split the trail into climbs, descents and flat ground: [{ kind, from, to }]. Stretches shorter than `min` meters are
 // folded into the one before, so the text on the run screen doesn't flicker.
 export function hills(trail, min = 30) {
   const out = [];
   for (let d = 0; d < trail.distance; d += trail.gap) {
-    const kind = groundOf(gradeBetween(trail, d - 5, d + 15));
+    const kind = bandOf(slopeAt(trail, d)).kind;
     const last = out[out.length - 1];
     if (last?.kind === kind) last.to = d + trail.gap;
     else out.push({ kind, from: d, to: d + trail.gap });

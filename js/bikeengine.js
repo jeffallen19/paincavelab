@@ -1,7 +1,7 @@
 // The workout engine for the bike: power targets instead of incline.
 
-import { Engine } from './engine.js?v=0.7.1';
-import { stepWatts, speedFor, rideStats } from './bike.js?v=0.7.1';
+import { Engine } from './engine.js?v=0.7.2';
+import { stepWatts, speedFor, rideStats } from './bike.js?v=0.7.2';
 
 const COAST_WATTS = 15; // below this for COAST_SEC, ERG lets go so you can start pedalling again
 const COAST_SEC = 3;

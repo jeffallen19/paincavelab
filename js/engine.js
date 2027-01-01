@@ -2,10 +2,10 @@
 // (bikeengine.js overrides the "sport hooks" below for the trainer)
 // and snapshots itself to IndexedDB every few seconds so a crash or reload can resume.
 
-import { db } from './db.js?v=0.7.1';
-import { uid, toMeters } from './util.js?v=0.7.1';
-import { stepIncrement } from './workout.js?v=0.7.1';
-import { beep, speak } from './audio.js?v=0.7.1';
+import { db } from './db.js?v=0.7.2';
+import { uid, toMeters } from './util.js?v=0.7.2';
+import { stepIncrement } from './workout.js?v=0.7.2';
+import { beep, speak } from './audio.js?v=0.7.2';
 
 const SNAPSHOT_EVERY = 5; // seconds of workout time
 

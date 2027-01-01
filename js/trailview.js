@@ -3,29 +3,31 @@
 import {
   esc, fmtTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev, trimNum, clamp,
   M_PER_MI, M_PER_KM,
-} from './util.js?v=0.7.1';
-import { trailStats, trailSteps, hills, GROUND, groundOf, gradeBetween, elevAt, timeAt } from './trail.js?v=0.7.1';
-import { drawHr, zoneOf } from './charts.js?v=0.7.1';
+} from './util.js?v=0.7.2';
+import { trailStats, trailSteps, hills, hillColor, bands, BANDS, KINDS, gradeBetween, elevAt, timeAt } from './trail.js?v=0.7.2';
+import { drawHr, zoneOf } from './charts.js?v=0.7.2';
 
 const trailDate = (t) => (t.start ? new Date(t.start).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 const pct = (g) => `${g < 0 && Math.round(g) ? '−' : ''}${Math.abs(Math.round(g))}%`;
 
-// Elevation drawing, colored by climbs and descents. `from`/`to` (meters) dim what won't be run; `pos` marks the runner.
+// Elevation drawing, colored by steepness. `from`/`to` (meters) dim what won't be run; `pos` marks the runner.
 export function trailSvg(trail, { from = 0, to = trail.distance, pos = null, cls = '' } = {}) {
   const W = 1000, H = 100;
   const lo = Math.min(...trail.elev), hi = Math.max(...trail.elev);
   const span = Math.max(hi - lo, 30); // keep a flat run looking flat
   const x = (d) => +((d / trail.distance) * W).toFixed(1), y = (d) => +(H - 6 - ((elevAt(trail, d) - lo) / span) * (H - 14)).toFixed(1);
   const dx = Math.max(trail.gap, trail.distance / 500);
-  const areas = hills(trail, 0).map((h) => {
+  const areas = bands(trail).map((h) => {
     let p = `M${x(h.from)} ${H}L${x(h.from)} ${y(h.from)}`;
     for (let d = h.from + dx; d < h.to; d += dx) p += `L${x(d)} ${y(d)}`;
-    return `<path d="${p}L${x(h.to)} ${y(h.to)}L${x(h.to)} ${H}Z" fill="${GROUND[h.kind].color}"/>`;
+    return `<path d="${p}L${x(h.to)} ${y(h.to)}L${x(h.to)} ${H}Z" fill="${h.color}"/>`;
   }).join('');
   const shade = (a, b) => (b > a ? `<rect x="${x(a)}" y="0" width="${x(b) - x(a)}" height="${H}" class="off"/>` : '');
   return `<svg class="trail-svg ${cls}" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none">${areas}${shade(0, from)}${shade(to, trail.distance)}
     ${pos == null ? '' : `<line class="here" x1="${x(pos)}" x2="${x(pos)}" y1="0" y2="${H}" vector-effect="non-scaling-stroke"/>`}</svg>`;
 }
+
+const key = `<div class="legend small trail-key">${BANDS.map((b) => `<span><i style="background:${b.color}"></i>${b.label}</span>`).join('')}</div>`;
 
 export function trailCard(w, s) {
   const t = w.trail, st = trailStats(t);
@@ -68,7 +70,7 @@ export async function viewTrailStart(ui, w) {
   const render = () => {
     const range = app.tm.inclineRange;
     const st = trailStats(t, { ...plan, range });
-    $('#prof').innerHTML = trailSvg(t, { ...plan, cls: 'big' });
+    $('#prof').innerHTML = trailSvg(t, { ...plan, cls: 'big' }) + key;
     $('[data-k="from"] .val').textContent = fmtDist(plan.from, s, 1);
     $('[data-k="to"] .val').textContent = fmtDist(plan.to, s, 1);
     $('[data-k="scale"] .val').textContent = `${Math.round(plan.scale * 100)}%`;
@@ -161,7 +163,7 @@ export function viewTrailRun(ui) {
   }
 
   // Draw the trail once, then only move the marker.
-  $('#elev').innerHTML = trailSvg(t, { ...plan, pos: plan.from });
+  $('#elev').innerHTML = key + trailSvg(t, { ...plan, pos: plan.from });
   const here = $('#elev .here');
   const list = hills(t);
   const trailSec = trailStats(t, plan).sec;
@@ -173,17 +175,17 @@ export function viewTrailRun(ui) {
     let i = list.findIndex((h) => pos < h.to);
     if (i < 0) i = list.length - 1;
     const hill = list[i], next = list[i + 1];
-    const look = GROUND[hill.kind];
-    $('.cur').style.setProperty('--c', look.color);
+    const look = KINDS[hill.kind];
+    $('.cur').style.setProperty('--c', hillColor(t, hill));
     $('#ctx').textContent = `${st.name} of ${eng.steps.length}`;
-    $('#cname').textContent = hill.kind === 'flat' ? look.name : `${look.name} ${pct(gradeBetween(t, hill.from, hill.to))}`;
+    $('#cname').textContent = hill.kind === 'flat' ? look : `${look} ${pct(gradeBetween(t, hill.from, hill.to))}`;
     $('#rem').textContent = distNum(eng.left, s);
     $('#prog').style.width = `${(((pos - plan.from) / (plan.to - plan.from)) * 100).toFixed(1)}%`;
     const then = t.time ? 50 / Math.max(1, timeAt(t, pos + 25) - timeAt(t, pos - 25)) : null;
     $('#ctarget').textContent = `Trail here ${pct(grade)}`
-      + (hill.kind === 'flat' ? '' : ` · ${look.name.toLowerCase()} ends in ${fmtDist(Math.min(hill.to, plan.to) - pos, s)}`);
+      + (hill.kind === 'flat' ? '' : ` · ${look.toLowerCase()} ends in ${fmtDist(Math.min(hill.to, plan.to) - pos, s)}`);
     $('#next').innerHTML = next && next.from < plan.to
-      ? `Next: <b style="color:${GROUND[next.kind].color}">${GROUND[next.kind].name}</b> · ${fmtDist(Math.min(next.to, plan.to) - next.from, s)}${next.kind === 'flat' ? '' : ` at ${pct(gradeBetween(t, next.from, next.to))}`}`
+      ? `Next: <span class="sw" style="background:${hillColor(t, next)}"></span><b>${KINDS[next.kind]}</b> · ${fmtDist(Math.min(next.to, plan.to) - next.from, s)}${next.kind === 'flat' ? '' : ` at ${pct(gradeBetween(t, next.from, next.to))}`}`
       : 'Last stretch';
     $('#skip').textContent = eng.nextStep ? `Skip ${s.units === 'metric' ? 'km' : 'mile'} ⏭` : 'Finish ⏭';
 

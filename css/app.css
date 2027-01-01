@@ -268,9 +268,13 @@ body.locked #topbar { display: none; }
 /* Trail runs */
 .trail-svg { display: block; width: 100%; height: 44px; margin: 6px 0; }
 .trail-svg.big { height: 130px; }
-.trail-svg path { opacity: 0.75; shape-rendering: crispEdges; }
+.trail-svg path { shape-rendering: crispEdges; }
 .trail-svg .off { fill: var(--bg2); opacity: 0.8; }
 .trail-svg .here { stroke: #fff; stroke-width: 3px; }
-.trail .graph.elev { flex-basis: 20vh; overflow: hidden; }
-.trail .graph.elev .trail-svg { height: 100%; margin: 0; }
+.trail-key { gap: 4px 16px; margin: 4px 0; }
+.trail-key i { width: 12px; height: 12px; border-radius: 3px; vertical-align: -1px; }
+.trail .graph.elev { flex-basis: 22vh; overflow: hidden; display: flex; flex-direction: column; }
+.trail .graph.elev .trail-key { padding: 4px 12px 0; flex: none; }
+.trail .next .sw { width: 0.7em; height: 0.7em; margin-right: 6px; }
+.trail .graph.elev .trail-svg { flex: 1; min-height: 0; margin: 0; }
 .trail .graph.hr { flex-basis: 14vh; min-height: 90px; }
