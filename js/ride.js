@@ -1,10 +1,10 @@
 // Bike screens: robo bike setup, the ride screen, and the ride summary/detail.
 // `ui` is the set of helpers from app.js: { app, view, $, $$, toast, confirmBox, connectDevice, updatePills, stat, ... }
 
-import { esc, fmtTime, fmtDist, distNum, distUnit, fmtDate, trimNum } from './util.js?v=0.7.0';
-import { typeInfo, roboWorkout, flatten } from './workout.js?v=0.7.0';
-import { POWER_ZONES, powerZone, profileSvg, KG_PER_LB, fmtWeight, rideStats } from './bike.js?v=0.7.0';
-import { drawHr, drawRide, zoneOf } from './charts.js?v=0.7.0';
+import { esc, fmtTime, fmtDist, distNum, distUnit, fmtDate, trimNum } from './util.js?v=0.7.1';
+import { typeInfo, roboWorkout, flatten } from './workout.js?v=0.7.1';
+import { POWER_ZONES, powerZone, profileSvg, KG_PER_LB, fmtWeight, rideStats } from './bike.js?v=0.7.1';
+import { drawHr, drawRide, zoneOf } from './charts.js?v=0.7.1';
 
 const OPEN_EST = 900; // seconds an open-ended step takes up on the graph until it runs longer
 
