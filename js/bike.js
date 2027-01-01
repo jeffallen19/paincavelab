@@ -1,6 +1,6 @@
 // Bike maths: power targets, power zones, estimated speed, and ride metrics.
 
-import { fmtTime, trimNum } from './util.js?v=0.6.0';
+import { fmtTime, trimNum } from './util.js?v=0.7.0';
 
 export const KG_PER_LB = 0.45359237;
 

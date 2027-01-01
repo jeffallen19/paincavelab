@@ -12,7 +12,7 @@
 //   `between` is the recovery that runs after each rep, including the last one
 //   (unless skipLast is set), e.g. "400 fast, 90 s jog" × 4.
 
-import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.6.0';
+import { uid, toMeters, fmtAmount, M_PER_MI, trimNum } from './util.js?v=0.7.0';
 
 export const STEP_TYPES = [
   { id: 'warmup', name: 'Warm-up', color: '#5b8def', intensity: 2 },
@@ -33,7 +33,9 @@ export const BIKE_STEP_TYPES = [
   { id: 'freeride', name: 'Free ride', color: '#c560e8', intensity: 0 },
   { id: 'bcooldown', name: 'Cool-down', color: '#5b8def', intensity: 3 },
 ];
-export const typeInfo = (id) => STEP_TYPES.find((t) => t.id === id) || BIKE_STEP_TYPES.find((t) => t.id === id) || STEP_TYPES[1];
+// A mile or km of a replayed trail run (trail.js). Not offered in the workout builder.
+const TRAIL_TYPE = { id: 'trail', name: 'Trail', color: '#4cd07d', intensity: 0 };
+export const typeInfo = (id) => (id === 'trail' ? TRAIL_TYPE : null) || STEP_TYPES.find((t) => t.id === id) || BIKE_STEP_TYPES.find((t) => t.id === id) || STEP_TYPES[1];
 export const sportOf = (w) => w?.sport || 'run';
 
 export function newStep(over = {}) {

@@ -1,25 +1,28 @@
 // PainCave Lab: app shell, router and views.
 
-import { db, saveSettings, fillSettings } from './db.js?v=0.6.0';
-import { listProfiles, createFirstProfiles, hasLegacyData, addProfile, renameProfile } from './profiles.js?v=0.6.0';
-import { cloud, startCloud, syncNow, signIn, signOut, resetPassword } from './cloud.js?v=0.6.0';
-import { Treadmill, Trainer, HeartRate, SimTreadmill, SimTrainer, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.6.0';
+import { db, saveSettings, fillSettings } from './db.js?v=0.7.0';
+import { listProfiles, createFirstProfiles, hasLegacyData, addProfile, renameProfile } from './profiles.js?v=0.7.0';
+import { cloud, startCloud, syncNow, signIn, signOut, resetPassword } from './cloud.js?v=0.7.0';
+import { Treadmill, Trainer, HeartRate, SimTreadmill, SimTrainer, SimHeartRate, bleSupported, bleLog, errText, isCancel } from './ble.js?v=0.7.0';
 import {
   STEP_TYPES, typeInfo, newStep, newRepeat, newStrides, newWorkout, freeRunWorkout,
   isRange, collectRanges, flatten, estDuration, summarize, describeNode, validateWorkout, trimNum,
   BIKE_STEP_TYPES, sportOf, newBikeStep, newBikeRepeat, newBikeWorkout, freeRideWorkout,
-} from './workout.js?v=0.6.0';
-import { Engine } from './engine.js?v=0.6.0';
-import { BikeEngine } from './bikeengine.js?v=0.6.0';
-import { toWatts, fromWatts, profileNeeds, profileSvg, rideSummaryText } from './bike.js?v=0.6.0';
-import { profileFields, bindProfile, viewRobo, viewRide, viewRideDetail, rideStatTiles } from './ride.js?v=0.6.0';
-import { unlockAudio, keepAwake } from './audio.js?v=0.6.0';
-import { drawHr, zoneOf } from './charts.js?v=0.6.0';
-import { encodeRun } from './fit.js?v=0.6.0';
+} from './workout.js?v=0.7.0';
+import { Engine } from './engine.js?v=0.7.0';
+import { BikeEngine } from './bikeengine.js?v=0.7.0';
+import { toWatts, fromWatts, profileNeeds, profileSvg, rideSummaryText } from './bike.js?v=0.7.0';
+import { profileFields, bindProfile, viewRobo, viewRide, viewRideDetail, rideStatTiles } from './ride.js?v=0.7.0';
+import { TrailEngine, trailWorkout } from './trail.js?v=0.7.0';
+import { trailCard, viewTrailStart, viewTrailRun } from './trailview.js?v=0.7.0';
+import { readTrack } from './trackfile.js?v=0.7.0';
+import { unlockAudio, keepAwake } from './audio.js?v=0.7.0';
+import { drawHr, zoneOf } from './charts.js?v=0.7.0';
+import { encodeRun } from './fit.js?v=0.7.0';
 import {
   esc, fmtTime, parseTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev,
   fmtAmount, fmtDate, download, uid, M_PER_MI, APP_VERSION,
-} from './util.js?v=0.6.0';
+} from './util.js?v=0.7.0';
 
 const $ = (sel, el = document) => el.querySelector(sel);
 const $$ = (sel, el = document) => [...el.querySelectorAll(sel)];
@@ -358,6 +361,8 @@ function bindPills(scope) {
   $$(`${scope} .pill`).forEach((b) => b.addEventListener('click', () => connectDevice(b.dataset.dev)));
 }
 
+const engineFor = (w) => (sportOf(w) === 'bike' ? BikeEngine : w.trail ? TrailEngine : Engine);
+
 // Start a workout on the right machine.
 async function launch(w, steps) {
   const bike = sportOf(w) === 'bike';
@@ -371,7 +376,7 @@ async function launch(w, steps) {
     ? 'The trainer isn\'t connected, so the app can\'t set or read power. Start anyway?'
     : 'The treadmill isn\'t connected, so the app can\'t set incline or read speed. Start anyway?', 'Start anyway', false))) return;
   unlockAudio();
-  app.engine = new (bike ? BikeEngine : Engine)({ workout: w, steps, tm: dev, hr: app.hr, settings: app.settings });
+  app.engine = new (engineFor(w))({ workout: w, steps, tm: dev, hr: app.hr, settings: app.settings });
   app.engine.start();
   location.hash = '#/run';
 }
@@ -392,6 +397,7 @@ async function viewWorkouts() {
           <div class="seg big" id="sport"><button data-v="run" class="${bike ? '' : 'on'}">Run</button><button data-v="bike" class="${bike ? 'on' : ''}">Bike</button></div></div>
         <div class="row">
           ${bike ? '<button class="btn ghost" id="robo">Robo bike</button>' : ''}
+          ${bike ? '' : '<label class="btn ghost" id="trail">+ Trail run<input type="file" hidden></label>'}
           <button class="btn ghost" id="free">Free ${bike ? 'ride' : 'run'}</button>
           <button class="btn" id="new">+ New workout</button>
         </div>
@@ -399,6 +405,7 @@ async function viewWorkouts() {
       ${list.length ? '' : '<p class="muted">No workouts yet. Tap “New workout” to build one.</p>'}
       <div class="cards">
         ${list.map((w) => {
+          if (w.trail) return trailCard(w, s);
           const steps = flatten(w);
           const est = summarize(steps, s);
           const estText = bike ? rideSummaryText(steps, s) : `≈ ${fmtTime(est.sec)} · ${fmtDist(est.m, s, 1)}`;
@@ -425,6 +432,10 @@ async function viewWorkouts() {
     location.hash = `#/edit/${w.id}`;
   };
   $('#free').onclick = () => (location.hash = bike ? '#/start/free-ride' : '#/start/free-run');
+  if (!bike) {
+    // No file type filter: iPadOS greys out .fit files if there is one.
+    $('#trail input').onchange = (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) importTrail(f); };
+  }
   if (bike) $('#robo').onclick = () => (location.hash = '#/robo');
   $$('#sport button').forEach((b) => (b.onclick = async () => { await setSport(b.dataset.v); viewWorkouts(); }));
   $$('.wcard').forEach((card) => {
@@ -450,6 +461,23 @@ async function viewWorkouts() {
   });
 }
 
+async function importTrail(file) {
+  try {
+    const w = trailWorkout(await readTrack(file));
+    const same = (await db.mine('workouts')).find((x) => x.trail?.start && x.trail.start === w.trail.start && x.trail.distance === w.trail.distance);
+    if (same) toast('You already added this run');
+    else await db.put('workouts', w);
+    location.hash = `#/start/${(same || w).id}`;
+  } catch (err) {
+    modal(`<h2>Couldn't add that run</h2><p class="err">${esc(err?.message || err)}</p>
+      <p class="small">Save the run as a file first, then choose it here:</p>
+      <ul class="small"><li><b>Wahoo app:</b> History, open the run, ⋯, Share activity, Download .fit activity.</li>
+        <li><b>COROS app:</b> open the run, the icon at the top right, Export Data, then .FIT.</li>
+        <li><b>Strava:</b> on strava.com (not the app), open the run, ⋯, Export Original or Export GPX.</li></ul>
+      <div class="row end"><button class="btn" data-close>OK</button></div>`);
+  }
+}
+
 function reId(w) {
   w.id = uid();
   const walk = (n) => {
@@ -470,7 +498,7 @@ function miniTimeline(w, big = false, steps = flatten(w)) {
 
 async function viewEdit(id) {
   const w = await db.get('workouts', id);
-  if (!w) { location.hash = '#/workouts'; return; }
+  if (!w || w.trail) { location.hash = w ? `#/start/${id}` : '#/workouts'; return; }
   const bike = sportOf(w) === 'bike';
   await setSport(sportOf(w));
   let saveTimer;
@@ -728,6 +756,7 @@ async function viewStart(id) {
   if (!w) { location.hash = '#/workouts'; return; }
   const bike = sportOf(w) === 'bike';
   await setSport(sportOf(w));
+  if (w.trail) return viewTrailStart(ui, w);
   const ranges = collectRanges(w.blocks);
   const choices = {};
   const saved = (await db.kvGet('choices:' + w.id)) || {};
@@ -803,7 +832,7 @@ function offerRecovery(snap) {
     if (!a) return;
     close();
     const bike = snap.sport === 'bike';
-    const eng = new (bike ? BikeEngine : Engine)({ tm: bike ? app.bike : app.tm, hr: app.hr, settings: app.settings, snapshot: snap });
+    const eng = new (engineFor({ ...snap.workout, sport: snap.sport }))({ tm: bike ? app.bike : app.tm, hr: app.hr, settings: app.settings, snapshot: snap });
     if (a === 'discard') { if (await confirmBox('Discard this workout recording?', 'Discard')) await eng.discard(); else offerRecovery(snap); return; }
     if (a === 'save') {
       eng.endedAt = snap.savedAt;
@@ -831,6 +860,7 @@ function viewRun() {
   keepAwake(true);
   document.body.dataset.sport = eng.sport;
   if (eng.sport === 'bike') { runEngineView(viewRide(ui)); return; }
+  if (eng instanceof TrailEngine) { runEngineView(viewTrailRun(ui)); return; }
   view.innerHTML = `
     <div class="run">
       <div class="run-top">

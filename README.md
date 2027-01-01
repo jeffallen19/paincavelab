@@ -44,6 +44,10 @@ Set your FTP and weight in Settings or on the start screen. The app controls the
   distance to the current step mid-run.
 - **Incline control.** The app sets the treadmill's incline at the start of every step (Bluetooth FTMS). You set the
   speed on the treadmill. The − / + buttons nudge the incline for the current step.
+- **Trail runs.** **+ Trail run** takes the file of a run you've recorded (.fit, .gpx or .tcx, e.g. from Wahoo, COROS or
+  Strava) and replays its hills: the app keeps changing the incline to match the trail, and you set the speed. Run all of
+  it or a part, and soften the hills if you like. The run screen shows the elevation, the next climb or descent, and how
+  far ahead of or behind the original run you are. Slopes outside the treadmill's range (−3% to 15%) run at the limit.
 - **Run screen** for an iPad in landscape: current step with time or distance left, next step, pace, speed, incline,
   heart rate with your zone, a timeline of the whole workout, and a heart rate graph colored by zone.
   Countdown beeps and spoken step announcements. Pause, Skip and End.
@@ -83,6 +87,9 @@ To run locally: `python3 -m http.server` in this folder and open http://localhos
 | `js/bikeengine.js` | The bike version of the engine: power targets, ERG release, slope |
 | `js/bike.js` | Power zones, unit conversion, estimated speed, normalized power and TSS |
 | `js/ride.js` | Bike screens: robo bike, ride screen, ride detail |
+| `js/trackfile.js` | Reads .fit, .gpx and .tcx activity files |
+| `js/trail.js` | Trail runs: elevation profile, and the engine that follows it |
+| `js/trailview.js` | Trail run screens |
 | `js/ble.js` | FTMS treadmill, trainer + heart rate strap over Web Bluetooth, and simulators |
 | `js/fit.js` | FIT file encoder |
 | `js/charts.js` | Heart rate graph |

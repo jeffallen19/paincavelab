@@ -10,8 +10,8 @@
 //   at               server time of the upload, used to fetch only what's new
 //   enc, n, data     the record as JSON, gzipped if the browser can. Long ones continue in parts/1 … parts/n-1.
 
-import { db, tx, SYNCED, outboxKey } from './db.js?v=0.6.0';
-import { CLOUD } from './cloudconfig.js?v=0.6.0';
+import { db, tx, SYNCED, outboxKey } from './db.js?v=0.7.0';
+import { CLOUD } from './cloudconfig.js?v=0.7.0';
 
 const PART = 900000; // bytes per document; Firestore's limit is 1 MiB
 const BATCH = 10; // records per upload...
