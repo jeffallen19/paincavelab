@@ -3,9 +3,9 @@
 import {
   esc, fmtTime, fmtDist, distNum, distUnit, fmtPace, paceUnit, fmtSpeed, speedUnit, fmtElev, trimNum, clamp,
   M_PER_MI, M_PER_KM,
-} from './util.js?v=0.7.0';
-import { trailStats, trailSteps, hills, GROUND, groundOf, gradeBetween, elevAt, timeAt } from './trail.js?v=0.7.0';
-import { drawHr, zoneOf } from './charts.js?v=0.7.0';
+} from './util.js?v=0.7.1';
+import { trailStats, trailSteps, hills, GROUND, groundOf, gradeBetween, elevAt, timeAt } from './trail.js?v=0.7.1';
+import { drawHr, zoneOf } from './charts.js?v=0.7.1';
 
 const trailDate = (t) => (t.start ? new Date(t.start).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' }) : '');
 const pct = (g) => `${g < 0 && Math.round(g) ? '−' : ''}${Math.abs(Math.round(g))}%`;
@@ -17,7 +17,7 @@ export function trailSvg(trail, { from = 0, to = trail.distance, pos = null, cls
   const span = Math.max(hi - lo, 30); // keep a flat run looking flat
   const x = (d) => +((d / trail.distance) * W).toFixed(1), y = (d) => +(H - 6 - ((elevAt(trail, d) - lo) / span) * (H - 14)).toFixed(1);
   const dx = Math.max(trail.gap, trail.distance / 500);
-  const areas = hills(trail).map((h) => {
+  const areas = hills(trail, 0).map((h) => {
     let p = `M${x(h.from)} ${H}L${x(h.from)} ${y(h.from)}`;
     for (let d = h.from + dx; d < h.to; d += dx) p += `L${x(d)} ${y(d)}`;
     return `<path d="${p}L${x(h.to)} ${y(h.to)}L${x(h.to)} ${H}Z" fill="${GROUND[h.kind].color}"/>`;

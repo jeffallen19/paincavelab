@@ -5,9 +5,9 @@
 //     elev  smoothed elevation in meters, one value every `gap` meters
 //     time  moving seconds to reach each of those points, or null if the file had no times
 
-import { Engine } from './engine.js?v=0.7.0';
-import { newStep } from './workout.js?v=0.7.0';
-import { uid, M_PER_MI, M_PER_KM, clamp } from './util.js?v=0.7.0';
+import { Engine } from './engine.js?v=0.7.1';
+import { newStep } from './workout.js?v=0.7.1';
+import { uid, M_PER_MI, M_PER_KM, clamp } from './util.js?v=0.7.1';
 
 const GAP = 10; // meters between profile points
 const STANDING = 0.4; // m/s; slower than this on the trail counts as a stop
@@ -37,10 +37,21 @@ export function makeTrail({ start, points }) {
   const n = Math.floor(distance / GAP) + 1;
   const raw = resample(withElev, 'e', n);
   // GPS and barometer readings jitter by a meter or two, which over 10 m would look like a steep hill.
-  // Drop single spikes, then average over about 70 m, twice.
-  const elev = blur(blur(median(raw, 2), 3), 3).map((v) => Math.round(v * 100) / 100);
+  // Smooth only as much as this recording needs, so short climbs and dips survive.
+  const elev = smoothing(raw).reduce(blur, median(raw, 1)).map((v) => Math.round(v * 100) / 100);
   const time = timed && points[points.length - 1].m > 0 ? resample(points, 'm', n).map(Math.round) : null;
   return { start, distance: (n - 1) * GAP, gap: GAP, elev, time };
+}
+
+// Moving averages to apply, as points on each side. Noise is judged from how much neighbouring points zigzag, and the
+// lightest option that keeps the leftover error in the slope to about 1.5% wins.
+function smoothing(v) {
+  const zigzag = v.slice(2).map((e, i) => Math.abs(e - 2 * v[i + 1] + v[i])).sort((a, b) => a - b);
+  const noise = ((zigzag[zigzag.length >> 1] || 0) * 1.4826) / Math.sqrt(6);
+  const left = (w, passes) => ((noise * Math.sqrt(2 / w ** (passes === 1 ? 2 : 3))) / GAP) * 100;
+  if (left(3, 1) <= 1.5) return [1];
+  const r = [1, 2].find((k) => left(2 * k + 1, 2) <= 1.5) || 3;
+  return [r, r];
 }
 
 function resample(points, key, n) {
@@ -112,24 +123,24 @@ export function trailStats(trail, { from = 0, to = trail.distance, scale = 1, ra
 
 export const GROUND = {
   up: { name: 'Climb', color: '#ef4b5f' },
-  flat: { name: 'Rolling', color: '#e2c044' },
-  down: { name: 'Downhill', color: '#3fa7f5' },
+  flat: { name: 'Flat', color: '#e2c044' },
+  down: { name: 'Downhill', color: '#8a97a8' },
 };
-export const groundOf = (grade) => (grade >= 3 ? 'up' : grade <= -3 ? 'down' : 'flat');
+export const groundOf = (grade) => (grade >= 1.5 ? 'up' : grade <= -1.5 ? 'down' : 'flat');
 
-// Split the trail into climbs, descents and rolling ground: [{ kind, from, to }]
-export function hills(trail) {
+// Split the trail into climbs, descents and flat ground: [{ kind, from, to }]. Stretches shorter than `min` meters are
+// folded into the one before, so the text on the run screen doesn't flicker.
+export function hills(trail, min = 30) {
   const out = [];
   for (let d = 0; d < trail.distance; d += trail.gap) {
-    const kind = groundOf(gradeBetween(trail, d - 40, d + 50));
+    const kind = groundOf(gradeBetween(trail, d - 5, d + 15));
     const last = out[out.length - 1];
     if (last?.kind === kind) last.to = d + trail.gap;
     else out.push({ kind, from: d, to: d + trail.gap });
   }
-  // Fold anything shorter than 100 m into the stretch before it.
   return out.reduce((acc, h) => {
     const last = acc[acc.length - 1];
-    if (last && (h.to - h.from < 100 || h.kind === last.kind)) last.to = h.to;
+    if (last && (h.to - h.from < min || h.kind === last.kind)) last.to = h.to;
     else acc.push({ ...h });
     return acc;
   }, []);
